@@ -1,280 +1,139 @@
-const currentUser = {
-  id: "u1",
-  nombre: "Alex Rivera",
-  usuario: "alex",
-  bio: "Construyendo ideas y compartiendo el día a día.",
-  siguiendo: false
-};
+// Cliente de la API web de Blue Jay (docs/api.md). Sin datos de prueba: cada función
+// llama a `/api/...` tal cual responde `bluejay.web.app`, sobre `BackendLocal` o
+// `BackendRay` según `BLUEJAY_BACKEND` (la respuesta es idéntica en ambos casos).
+//
+// URL absoluta a propósito: CORS está abierto (docs/api.md) justamente para poder
+// servir `templates/index.html` desde otro servidor de desarrollo (p. ej. Live Server,
+// en otro puerto) apuntando siempre a `uv run python -m bluejay.web`.
 
-let usuarios = [
-  currentUser,
-  {
-    id: "u2",
-    nombre: "María López",
-    usuario: "maria",
-    bio: "Diseño, café y fotografía.",
-    siguiendo: false
-  },
-  {
-    id: "u3",
-    nombre: "Carlos Díaz",
-    usuario: "carlos",
-    bio: "Desarrollador y amante de la tecnología.",
-    siguiendo: false
-  },
-  {
-    id: "u4",
-    nombre: "Sofía Torres",
-    usuario: "sofia",
-    bio: "Un poco de todo ✨",
-    siguiendo: false
+const BASE = "http://127.0.0.1:8000/api";
+
+function construirQuery(parametros = {}) {
+  const entradas = Object.entries(parametros).filter(
+    ([, valor]) => valor !== undefined && valor !== null && valor !== ""
+  );
+
+  return entradas.length ? `?${new URLSearchParams(entradas)}` : "";
+}
+
+async function peticion(metodo, ruta, cuerpo) {
+  const opciones = { method: metodo, headers: {} };
+
+  if (cuerpo !== undefined) {
+    opciones.headers["Content-Type"] = "application/json";
+    opciones.body = JSON.stringify(cuerpo);
   }
-];
 
-let publicaciones = [
-  {
-    id: "p1",
-    autorId: "u2",
-    contenido: "¡Qué buen día para aprender algo nuevo! Hoy estuve explorando nuevas ideas para un proyecto. 💙",
-    fecha: "Hoy",
-    likes: 8,
-    comentarios: 2,
-    republicaciones: 1,
-    liked: false,
-    republicado: false
-  },
-  {
-    id: "p2",
-    autorId: "u3",
-    contenido: "Pequeños avances cada día terminan convirtiéndose en grandes resultados. ¡A seguir!",
-    fecha: "Ayer",
-    likes: 14,
-    comentarios: 3,
-    republicaciones: 4,
-    liked: false,
-    republicado: false
-  },
-  {
-    id: "p3",
-    autorId: "u4",
-    contenido: "Compartiendo un poco de inspiración para empezar la semana con energía. 🌱",
-    fecha: "Hace 2 días",
-    likes: 21,
-    comentarios: 5,
-    republicaciones: 2,
-    liked: false,
-    republicado: false
+  const respuesta = await fetch(`${BASE}${ruta}`, opciones);
+
+  if (respuesta.status === 204) {
+    return null;
   }
-];
 
-let solicitudes = [
-  {
-    id: "s1",
-    usuarioId: "u4",
-    estado: "pendiente"
+  const datos = await respuesta.json().catch(() => null);
+
+  if (!respuesta.ok) {
+    throw new Error(datos?.detail || `Error ${respuesta.status} al conectar con el servidor.`);
   }
-];
 
-const wait = (value) => Promise.resolve(structuredClone(value));
-
-const autorDe = (post) =>
-  usuarios.find(u => u.id === post.autorId) ?? {
-    nombre: "Usuario",
-    usuario: "usuario"
-  };
+  return datos;
+}
 
 export const api = {
-  async usuario_actual() {
-    return wait(currentUser);
+  // --- Servidores (docs/api.md, sección "Servidores") ---------------------------
+
+  servidores() {
+    return peticion("GET", "/servidores");
   },
 
-  // Devuelve el feed de inicio con información del autor.
-  async linea_inicio() {
-    return wait(
-      publicaciones.map(p => ({
-        ...p,
-        autor: autorDe(p)
-      }))
+  servidor(dominio) {
+    return peticion("GET", `/servidores/${dominio}`);
+  },
+
+  setConexion(dominio, online) {
+    return peticion("PUT", `/servidores/${dominio}/conexion`, { online });
+  },
+
+  // --- Usuarios y perfiles ---------------------------------------------------------
+
+  usuarios(dominio, vistoPor) {
+    return peticion("GET", `/${dominio}/usuarios${construirQuery({ visto_por: vistoPor })}`);
+  },
+
+  crearUsuario(dominio, { username, nombre, protegida = false }) {
+    return peticion("POST", `/${dominio}/usuarios`, { username, nombre, protegida });
+  },
+
+  perfil(dominio, handle, vistoPor) {
+    return peticion(
+      "GET",
+      `/${dominio}/perfiles/${encodeURIComponent(handle)}${construirQuery({ visto_por: vistoPor })}`
     );
   },
 
-  // Devuelve las publicaciones de un perfil concreto.
-  async linea_perfil(usuarioId = currentUser.id) {
-    return wait(
-      publicaciones
-        .filter(p => p.autorId === usuarioId)
-        .map(p => ({
-          ...p,
-          autor: autorDe(p)
-        }))
+  publicacionesDePerfil(dominio, handle, vistoPor, limite) {
+    return peticion(
+      "GET",
+      `/${dominio}/perfiles/${encodeURIComponent(handle)}/publicaciones` +
+        construirQuery({ visto_por: vistoPor, limite })
     );
   },
 
-  async publicar(contenido) {
-    const texto = String(contenido ?? "").trim();
+  // --- Líneas de tiempo y publicaciones --------------------------------------------
 
-    if (!texto) {
-      throw new Error("La publicación no puede estar vacía.");
-    }
+  lineaInicio(dominio, username, limite) {
+    return peticion(
+      "GET",
+      `/${dominio}/usuarios/${username}/inicio${construirQuery({ limite })}`
+    );
+  },
 
-    const post = {
-      id: `p${Date.now()}`,
-      autorId: currentUser.id,
-      contenido: texto,
-      fecha: "Ahora",
-      likes: 0,
-      comentarios: 0,
-      republicaciones: 0,
-      liked: false,
-      republicado: false
-    };
-
-    publicaciones.unshift(post);
-
-    return wait({
-      ...post,
-      autor: currentUser
+  publicar(dominio, username, texto, visibilidad = "public") {
+    return peticion("POST", `/${dominio}/usuarios/${username}/publicaciones`, {
+      texto,
+      visibilidad,
     });
   },
 
-  async republicar(publicacionId) {
-    const post = publicaciones.find(
-      p => p.id === publicacionId
-    );
-
-    if (!post) {
-      throw new Error("No se encontró la publicación.");
-    }
-
-    post.republicado = !post.republicado;
-
-    post.republicaciones += post.republicado ? 1 : -1;
-
-    return wait({
-      ...post,
-      autor: autorDe(post)
-    });
+  eliminar(dominio, username, uri) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/eliminar`, { uri });
   },
 
-  async eliminar(publicacionId) {
-    const index = publicaciones.findIndex(
-      p => p.id === publicacionId
-    );
-
-    if (index < 0) {
-      throw new Error("No se encontró la publicación.");
-    }
-
-    if (publicaciones[index].autorId !== currentUser.id) {
-      throw new Error(
-        "Solo puedes eliminar tus propias publicaciones."
-      );
-    }
-
-    publicaciones.splice(index, 1);
-
-    return wait({
-      ok: true,
-      id: publicacionId
-    });
+  republicar(dominio, username, uri) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/republicar`, { uri });
   },
 
-  async dar_me_gusta(publicacionId) {
-    const post = publicaciones.find(
-      p => p.id === publicacionId
-    );
-
-    if (!post) {
-      throw new Error("No se encontró la publicación.");
-    }
-
-    post.liked = !post.liked;
-    post.likes += post.liked ? 1 : -1;
-
-    return wait({
-      ...post,
-      autor: autorDe(post)
-    });
+  deshacerRepublicacion(dominio, username, uri) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/deshacer-republicacion`, { uri });
   },
 
-  async seguir(usuarioId) {
-    const user = usuarios.find(
-      u => u.id === usuarioId
-    );
+  // --- Seguimiento -------------------------------------------------------------------
 
-    if (!user) {
-      throw new Error("No se encontró el usuario.");
-    }
-
-    user.siguiendo = !user.siguiendo;
-
-    return wait({
-      ...user
-    });
+  seguir(dominio, username, handle) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/seguir`, { handle });
   },
 
-  async solicitudes_pendientes() {
-    return wait(
-      solicitudes
-        .filter(s => s.estado === "pendiente")
-        .map(s => ({
-          ...s,
-          usuario: usuarios.find(
-            u => u.id === s.usuarioId
-          )
-        }))
-    );
+  dejarDeSeguir(dominio, username, handle) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/dejar-de-seguir`, { handle });
   },
 
-  async aceptar(solicitudId) {
-    const solicitud = solicitudes.find(
-      s => s.id === solicitudId
-    );
-
-    if (!solicitud) {
-      throw new Error(
-        "La solicitud ya no está disponible."
-      );
-    }
-
-    solicitud.estado = "aceptada";
-
-    return wait({
-      ...solicitud
-    });
+  solicitudes(dominio, username) {
+    return peticion("GET", `/${dominio}/usuarios/${username}/solicitudes`);
   },
 
-  async buscar(termino) {
-    const q = String(termino ?? "")
-      .toLowerCase()
-      .replace(/^@/, "")
-      .trim();
-
-    if (!q) {
-      return wait([]);
-    }
-
-    return wait(
-      usuarios.filter(u =>
-        u.id !== currentUser.id &&
-        (`${u.nombre} ${u.usuario} ${u.bio}`)
-          .toLowerCase()
-          .includes(q)
-      )
-    );
+  aceptar(dominio, username, handle) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/aceptar`, { handle });
   },
 
-  async actualizar_perfil(datos) {
-    Object.assign(currentUser, {
-      nombre: String(
-        datos.nombre ?? currentUser.nombre
-      ).trim(),
+  rechazar(dominio, username, handle) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/rechazar`, { handle });
+  },
 
-      bio: String(
-        datos.bio ?? currentUser.bio
-      ).trim()
-    });
+  seguidores(dominio, username) {
+    return peticion("GET", `/${dominio}/usuarios/${username}/seguidores`);
+  },
 
-    return wait(currentUser);
-  }
+  siguiendo(dominio, username) {
+    return peticion("GET", `/${dominio}/usuarios/${username}/siguiendo`);
+  },
 };

@@ -680,3 +680,131 @@ body {
         margin-left: auto;
     }
 }
+
+/* ===== Selector de servidor y usuario (sin inicio de sesión, Entrega 1) ===== */
+
+.session-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1rem 1.5rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.session-bar label {
+    font-size: 0.75rem;
+    color: var(--jay-gray);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.session-bar select {
+    width: 100%;
+    padding: 0.5rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid var(--jay-blue);
+    background: var(--jay-charcoal);
+    color: var(--jay-white);
+    font-size: 0.9rem;
+}
+
+.session-new-user {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+    padding: 0.5rem;
+    border: 1px dashed var(--jay-blue-light);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--jay-blue-light);
+    cursor: pointer;
+    font-size: 0.85rem;
+}
+
+.session-new-user:hover {
+    background: rgba(100, 181, 246, 0.12);
+}
+
+/* ===== Visibilidad de una publicación ===== */
+
+.visibility-select {
+    padding: 0.4rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid var(--jay-gray-light);
+    background: var(--jay-off-white);
+    font-size: 0.85rem;
+    margin-right: auto;
+    margin-left: 0.75rem;
+}
+
+.repost-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--jay-blue);
+    font-size: 0.85rem;
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+}
+
+.card-date .fa-lock {
+    color: var(--jay-gray);
+    margin-right: 0.2rem;
+}
+
+.action-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* ===== Panel de servidores (D14: desconectar / reconectar) ===== */
+
+.server-list {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.server-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--jay-gray-light);
+    border-radius: 10px;
+}
+
+.server-info {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 160px;
+}
+
+.server-badge {
+    font-size: 0.75rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-weight: 600;
+}
+
+.server-badge.online {
+    background: #e3f2fd;
+    color: var(--jay-blue-deep);
+}
+
+.server-badge.offline {
+    background: #fdecea;
+    color: #c62828;
+}
+
+.server-stats {
+    color: var(--jay-gray);
+    font-size: 0.85rem;
+}
+
+.server-row button {
+    margin-left: auto;
+}

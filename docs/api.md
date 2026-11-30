@@ -125,7 +125,12 @@ Seguir a alguien **remoto** siempre empieza en `"pending"`: pasa a `"accepted"` 
 
 ## De `static/api.js` a estas rutas
 
-`api.js` hoy devuelve datos de prueba. Esta es la correspondencia de cada función:
+**Hecho.** `static/api.js` ya llama a estas rutas (sin datos de prueba) y `static/script.js`
+agrega el selector de servidor/usuario, el candado de "solo seguidores", el panel de
+servidores con conectar/desconectar, "Buscar" por handle y "Solicitudes" con aceptar/rechazar.
+Lo de abajo queda como referencia de la correspondencia entre la maqueta original y la API.
+
+Esta es la correspondencia de cada función de la maqueta original:
 
 | Función actual | Ruta | Notas |
 |---|---|---|

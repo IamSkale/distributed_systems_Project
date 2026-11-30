@@ -41,18 +41,20 @@ Requisitos: [uv](https://docs.astral.sh/uv/). `uv` descarga Python 3.12 si hace 
 
 ```bash
 uv sync             # crea .venv e instala las dependencias
-uv run pytest       # corre las pruebas
+uv run pytest       # corre las pruebas (incluye tests/federacion/, con actores de Ray reales)
 uv run ruff check   # lint
 ```
 
-### Demo
+`tests/federacion/` levanta actores de Ray de verdad en cada prueba (sin mocks): es la forma de correr y probar la Etapa D sin interfaz, además de lo que sigue.
+
+### Demo con Ray (sin interfaz, por terminal)
 
 ```bash
 uv run python -m bluejay.demo           # recorre el guion completo (~6 s)
 uv run python -m bluejay.demo --pausa   # espera Enter entre un paso y el siguiente
 ```
 
-Levanta `alpha.local`, `beta.local` y `gamma.local` como actores de Ray y recorre los diez pasos del guion: seguir una cuenta protegida, publicar, republicar entre tres servidores, "solo seguidores", eliminar y desconectar un servidor. En cada paso imprime las líneas de tiempo de Ana, Beto y Caro y cuánto tardó cada propagación. Si un efecto no llega a tiempo, termina con error.
+Levanta `alpha.local`, `beta.local` y `gamma.local` como actores de Ray (no hay opción de correrlo sobre `BackendLocal`: es la prueba de que la capa de Ray funciona de punta a punta) y recorre los diez pasos del guion: seguir una cuenta protegida, publicar, republicar entre tres servidores, "solo seguidores", eliminar y desconectar un servidor. En cada paso imprime las líneas de tiempo de Ana, Beto y Caro y cuánto tardó cada propagación. Si un efecto no llega a tiempo, termina con error: por sí solo es la prueba de que todo funciona sobre Ray.
 
 ### Mediciones
 
@@ -66,13 +68,30 @@ Mide el retardo de propagación (promedio, p50 y p95, de a una y en ráfaga) y c
 ### API web y frontend
 
 ```bash
-uv run python -m bluejay.web    # http://127.0.0.1:8000 (frontend en /, documentación interactiva en /docs)
+uv run python -m bluejay.web                      # BackendLocal (por defecto): núcleos en el mismo proceso, entrega síncrona
+BLUEJAY_BACKEND=ray uv run python -m bluejay.web  # BackendRay: los tres servidores como actores de Ray, entrega asíncrona real
 ```
 
-Arranca con datos de ejemplo en `alpha.local`, `beta.local` y `gamma.local`. Por defecto los tres servidores son núcleos en el mismo proceso (entrega síncrona). Para levantarlos como actores de Ray:
+En los dos casos: `http://127.0.0.1:8000` (frontend en `/`, documentación interactiva de la API en `/docs`). Arranca con datos de ejemplo en `alpha.local`, `beta.local` y `gamma.local` (quién sigue a quién y qué publicó cada uno, en [docs/api.md](docs/api.md)). El contrato completo de las rutas también está ahí.
 
-```bash
-BLUEJAY_BACKEND=ray uv run python -m bluejay.web
-```
+Con `BackendRay`, una acción puede tardar un poco más en verse reflejada en otro servidor (la entrega es asíncrona de verdad, D4): el frontend vuelve a pedir la línea cada pocos segundos y al volver a la pestaña, así que no hace falta recargar a mano.
 
-El contrato de las rutas está en [docs/api.md](docs/api.md).
+### Probarlo con la interfaz gráfica
+
+No hay inicio de sesión en la Entrega 1 (`docs/api.md`, "Conceptos"): arriba de la navegación hay un selector de **servidor** y **usuario** — ahí elegís quién sos en cada momento, para cualquiera de los dos backends.
+
+Un recorrido para ver la federación funcionando de verdad, con los datos de ejemplo:
+
+1. Arrancar `uv run python -m bluejay.web` (o con `BLUEJAY_BACKEND=ray`) y abrir `http://127.0.0.1:8000/`.
+2. Elegir `alpha.local` / `ana`: en su inicio aparece la publicación pública de Beto (porque Ana lo sigue) y su propia republicación de esa misma publicación.
+3. Cambiar a `beta.local` / `beto`: sus dos publicaciones, una con el candado de "solo seguidores" (y el botón de republicar deshabilitado en esa).
+4. En **Buscar**, escribir `@caro@gamma.local` y apretar "Seguir" (como Beto). Como Caro no es una cuenta protegida, queda aceptado al toque.
+5. Cambiar a `gamma.local` / `caro`: en su inicio aparece la republicación de Ana, con el banner "Ana republicó".
+6. En **Configuración**, desconectar `beta.local`. Volver a `beta.local` / `beto` y publicar algo: funciona igual (lo local no depende de la red, D14). En **Configuración** de nuevo, el contador de "pendientes" de `beta.local` sube. Reconectarlo y ver que vuelve a 0 (se entregó).
+7. Pedir seguir a `beto` (protegido) desde otro usuario y aceptar/rechazar la solicitud en **Solicitudes**.
+
+Con `BackendRay`, repetir el mismo recorrido: la única diferencia visible es que algunos pasos (sobre todo el 6) tardan un poco más en reflejarse, porque ahí la entrega es asíncrona de verdad y no solo en memoria.
+
+#### Frontend servido aparte (p. ej. Live Server)
+
+El frontend no tiene por qué servirse desde `bluejay.web`: CORS está abierto a propósito. Con el backend corriendo en `http://127.0.0.1:8000` (como arriba), `templates/index.html` puede abrirse desde cualquier otro servidor estático de desarrollo (la extensión Live Server de VS Code, o simplemente `python3 -m http.server 5500` desde la raíz del proyecto y abrir `http://127.0.0.1:5500/templates/index.html`): `static/api.js` siempre llama a `http://127.0.0.1:8000/api/...` sin importar desde dónde se sirvió la página.
