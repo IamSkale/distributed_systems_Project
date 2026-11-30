@@ -90,10 +90,10 @@ El sistema es de **consistencia eventual** entre servidores (D4). Concretamente:
 | Garantía | Qué asegura | Mecanismo |
 |---|---|---|
 | **Leer lo propio** (*read-your-writes*) local | El autor ve su publicación en su inicio y perfil inmediatamente. | Se inserta localmente antes de encolar las entregas. |
-| **FIFO por origen** | Las actividades de un servidor llegan a cada destino en el orden en que se emitieron. Un `Delete` nunca adelanta a su `Create`. | Cola FIFO por destino (D6), orden FIFO de Conf. 6. |
+| **FIFO por origen** | Las actividades de un servidor llegan a cada destino en el orden en que se emitieron. Un `Delete` nunca adelanta a su `Create` del mismo origen; el *tombstone* cubre el caso del original pedido por *pull* (`fallos.md`, 3). | Cola FIFO por destino (D6), orden FIFO de Conf. 6. |
 | **Causalidad de republicaciones** | Una republicación nunca se ve antes que su original. | Espera de dependencias (D12), consistencia causal de Conf. 6. |
 | **Efecto exactamente una vez** | Una actividad reintentada no duplica nada. | *At-least-once* + deduplicación + idempotencia (D7), Conf. 4. |
-| **Convergencia** | Tras una desconexión, el servidor que vuelve recibe lo que se perdió, salvo lo que pasó a *dead letter*. | Reintentos con *backoff* (D6, D14). |
+| **Convergencia** | Tras una desconexión, el servidor que vuelve recibe lo que se perdió, salvo lo que pasó a *dead letter*. Tarda lo que falta para el próximo reintento (`mediciones.md`). | Reintentos con *backoff* (D6, D14). |
 
 **Inconsistencias que el usuario puede observar** (y por qué son aceptables):
 

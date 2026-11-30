@@ -80,7 +80,7 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 - *Push-pull* (push normal + pull para reconciliar tras una partición): queda como trabajo futuro.
 
 **Consecuencias.**
-- Publicar nunca depende de la disponibilidad de otros servidores.
+- Publicar nunca depende de la disponibilidad de otros servidores. Medido: con gamma desconectado, el retardo hacia alpha sigue en pocos milisegundos (`mediciones.md`, sección 2).
 - El sistema es de **consistencia eventual** entre servidores: una publicación tarda un tiempo en verse en los demás (retardo de propagación) y puede no verse mientras el destino esté desconectado.
 - Se elige **disponibilidad** frente a consistencia (CAP, Conf. 1): ante una partición, cada lado sigue funcionando con lo que tiene.
 
@@ -126,6 +126,7 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 **Consecuencias.**
 - Mientras un destino está caído, sus mensajes esperan en orden. Es un bloqueo de cabeza de línea (*head-of-line blocking*, Conf. 2) **acotado a ese destino**, y es aceptable porque los demás mensajes para ese destino también fallarían.
 - Un *timeout* puede ocurrir después de que el receptor ya procesó el mensaje. El reintento lo duplica, y por eso existe D7.
+- El contador de intentos es **de cada actividad**. Cuando la cabeza va a *dead letter*, la siguiente empieza de cero: un corte largo pierde una actividad cada 31 s (con los valores de la demo), no toda la cola. Lo confirma `mediciones.md` (sección 2).
 
 ---
 
@@ -229,6 +230,7 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 **Consecuencias.**
 - La garantía causal "original antes que republicación" se cumple en todos los servidores.
 - El origen registra qué servidores le pidieron cada publicación, para enviarles después el `Delete` (D13).
+- Si el origen no responde antes de agotar los reintentos, o responde que el original no existe o no es visible, la dependencia se abandona y la republicación no se muestra nunca. Se pierde contenido, pero nunca se muestra algo incorrecto (`fallos.md`, 5).
 
 ---
 

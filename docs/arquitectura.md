@@ -1,6 +1,6 @@
 # Arquitectura
 
-Arquitectura de Blue Jay en la **Entrega 1 (versión con Ray)**. Las decisiones citadas (D1–D17) están en `decisiones.md`; la semántica de visibilidad, en `visibilidad.md`.
+Arquitectura de Blue Jay en la **Entrega 1 (versión con Ray)**. Las decisiones citadas (D1–D17) están en `decisiones.md`; la semántica de visibilidad, en `visibilidad.md`; el comportamiento ante fallos, en `fallos.md`; y los retardos medidos, en `mediciones.md`.
 
 ---
 
@@ -25,7 +25,7 @@ En la Entrega 1, Ray es el **middleware** (Conf. 1 y 2): resuelve el transporte,
 
 ```mermaid
 flowchart LR
-    D["Driver<br/>demo.py / pruebas"]
+    D["Driver<br/>bluejay.demo / bluejay.medir / API web / pruebas"]
 
     subgraph RAY["Clúster de Ray (namespace bluejay)"]
         GCS[("GCS<br/>registro de actores con nombre")]
@@ -65,7 +65,7 @@ flowchart LR
 
 | Componente | Qué es | Responsabilidad |
 |---|---|---|
-| **Driver** (`demo.py`, pruebas) | Proceso principal de Ray (Conf. 2) | Crea los servidores y actúa en nombre de los usuarios: publicar, seguir, leer. Es el sustituto de la interfaz web en esta entrega. |
+| **Driver** (`bluejay/demo.py`, `bluejay/medir.py`, pruebas; también la API web con `BLUEJAY_BACKEND=ray`) | Proceso principal de Ray (Conf. 2) | Crea los servidores y actúa en nombre de los usuarios: publicar, seguir, leer. La demo de esta entrega es un script; la interfaz web es un complemento que usa los mismos actores (`docs/api.md`). |
 | **`ServidorActor`** | Actor asíncrono con nombre, uno por dominio (D1, D17) | Envuelve el núcleo. Recibe las operaciones de sus usuarios y las actividades de otros servidores (`inbox`). Responde a `obtener_objeto` y `obtener_actor`. |
 | **`ServidorBlueJay`** (núcleo) | Clase de Python puro, dentro de cada `ServidorActor` (D2) | Todo el estado y la lógica: usuarios, publicaciones, seguimientos, visibilidad, líneas de tiempo. Devuelve las entregas a realizar. |
 | **`EntregadorActor`** | Actor, uno por dominio | Colas FIFO acotadas por destino, reintentos con *backoff* y *dead letter* (D6). Es el *buffer* que desacopla al servidor de los destinos (D4). |
@@ -84,7 +84,7 @@ Las seis dimensiones de responsabilidad de Conf. 2 permiten evaluar la arquitect
 | **3. Topología y escala** | Particionamiento **por dominio**: cada usuario vive en un solo servidor. La escala viene de agregar servidores independientes, no de replicar uno. |
 | **4. Descubrimiento y scheduling** | Descubrimiento por **registro** (GCS de Ray, D16). Ray decide en qué proceso corre cada actor. |
 | **5. Fallos parciales** | Se asume que los servidores fallan de forma independiente: modo *offline* (D14), reintentos con *backoff*, *dead letter*, *timeouts* en toda llamada remota (D6, D17). Un destino caído degrada solo sus entregas, sin derrumbar a los demás. |
-| **6. Semántica y observabilidad** | Entrega *at-least-once* con efecto *exactly-once* (D7); orden FIFO por origen; consistencia eventual y causal para republicaciones (`visibilidad.md`, sección 7). Observabilidad con `estado()`, `pendientes()` y `dead_letters()`. |
+| **6. Semántica y observabilidad** | Entrega *at-least-once* con efecto *exactly-once* (D7); orden FIFO por origen; consistencia eventual y causal para republicaciones (`visibilidad.md`, sección 7). Observabilidad con `estado()` y `transporte()` (pendientes y *dead letters* del entregador). Retardos y convergencia medidos en `mediciones.md`. |
 
 ---
 
@@ -191,7 +191,7 @@ Reglas del contrato (Conf. 4):
 | Interacción | Tipo (Conf. 4) | Semántica |
 |---|---|---|
 | Driver → su `ServidorActor` | Síncrona (llamada a un objeto remoto con estado) | El driver espera la respuesta. |
-| `ServidorActor` → su `EntregadorActor` | Asíncrona, sin esperar (*fire-and-forget*) | `encolar` no bloquea la operación del usuario. |
+| `ServidorActor` → su `EntregadorActor` | Asíncrona respecto de la entrega | El servidor espera solo a que la cola acepte la actividad (`encolar` vuelve enseguida), no a que llegue al destino. La operación del usuario no depende de otros servidores. |
 | `EntregadorActor` → `inbox` remoto | Asíncrona + persistente (en la cola) | *At-least-once* con reintentos; FIFO por destino; *dead letter* tras N intentos (D6). |
 | `inbox` (receptor) | — | Deduplicación por ID e idempotencia: efecto *exactly-once* (D7). |
 | `obtener_objeto` | Síncrona con *timeout* | Petición–respuesta puntual (*pull*, Conf. 5) para resolver dependencias (D12). Solo el origen sirve sus publicaciones. Responde el `Note`, un `Tombstone` si se eliminó (como el `410 Gone` de ActivityPub) o nada si no existe o el servidor que la pide no puede verla. |
@@ -290,7 +290,7 @@ classDiagram
 | Republicaciones pendientes por dependencia | Espera causal (D12) |
 | Servidores que recibieron o pidieron cada publicación propia | Destinos del `Delete` (D13) |
 
-**Estado de cada entregador:** una cola FIFO acotada por dominio destino (actividad, intentos, próximo intento) y la lista de *dead letters* con su motivo (D6).
+**Estado de cada entregador:** una cola FIFO acotada por dominio destino, con la actividad y su contador de intentos (el contador es de cada actividad, no del destino; ver `fallos.md`, 2), un bucle `asyncio` por destino que intenta la cabeza de su cola, y la lista de *dead letters* con su motivo (D6).
 
 ---
 
@@ -302,4 +302,7 @@ classDiagram
 | Estado en memoria (D3) | Un *crash* pierde el estado del servidor | Opcional F.2 (SQLite); Postgres en la entrega final |
 | Sin autenticación entre servidores (D15) | Un servidor podría hacerse pasar por otro dentro del clúster | HTTP Signatures en la entrega final |
 | GCS como registro central (D16) | Punto crítico para el descubrimiento | DNS + WebFinger en la versión HTTP |
-| Sin reconciliación por *pull* | Lo que pasa a *dead letter* no se recupera | Trabajo futuro (*push-pull*, Conf. 5) |
+| Sin reconciliación por *pull* | Lo que pasa a *dead letter* no se recupera; un `Delete` perdido deja visible lo eliminado | Trabajo futuro (*push-pull*, Conf. 5) |
+| *Dead letters*, *tombstones* y registro de IDs procesados sin límite | Crecen con el uso | Ventana de tiempo o tope en la entrega final |
+
+El detalle de cada escenario de fallo, con su prueba, está en `fallos.md`.

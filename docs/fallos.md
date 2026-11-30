@@ -71,6 +71,8 @@ Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cua
 
 **Qué pasa.** Tras el sexto intento fallido, el entregador de beta saca la actividad de la cola y la guarda en *dead letter* con el motivo `máximo de intentos agotado (...)`. La cola hacia gamma queda libre: lo próximo que Beto publique se entrega normalmente cuando gamma vuelva.
 
+El contador de intentos es **de cada actividad**, no del destino. Cuando la cabeza va a *dead letter*, la siguiente empieza su propio calendario desde cero. Con un corte largo se pierde **una actividad cada 31 s**, no toda la cola. Con 40 s de corte y 5 publicaciones encoladas, se pierde 1 y llegan 4 (`docs/mediciones.md`, 2).
+
 Rendirse es una decisión deliberada. Reintentar para siempre haría crecer la memoria sin límite si gamma no vuelve nunca (cola ilimitada = anti-patrón, Conf. 3). Además, un *timeout* no dice si el destino cayó o solo está lento (Conf. 4): en algún momento hay que dejar de esperar.
 
 **Qué ve el usuario.**
