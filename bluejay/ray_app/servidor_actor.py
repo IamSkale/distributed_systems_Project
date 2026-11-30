@@ -45,6 +45,8 @@ METODOS = frozenset(
         "linea_inicio",
         "linea_perfil",
         "estado",
+        "dar_me_gusta",
+        "likes",
     }
 )
 

@@ -99,6 +99,10 @@ export const api = {
     return peticion("POST", `/${dominio}/usuarios/${username}/eliminar`, { uri });
   },
 
+  darMeGusta(dominio, username, uri) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/me-gusta`, { uri });
+  },
+
   republicar(dominio, username, uri) {
     return peticion("POST", `/${dominio}/usuarios/${username}/republicar`, { uri });
   },

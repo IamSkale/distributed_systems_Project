@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=2";
+import { api } from "./api.js?v=3";
 
 const $ = (selector) =>
   document.querySelector(selector);
@@ -264,6 +264,15 @@ function elementoATarjeta(elemento) {
       </p>
 
       <div class="card-actions">
+        <button
+          class="action-btn like-btn ${elemento.likes.le_gusta ? "active" : ""}"
+          data-action="like"
+          aria-label="Me gusta"
+        >
+          <i class="${elemento.likes.le_gusta ? "fas" : "far"} fa-heart"></i>
+          <span class="count">${elemento.likes.cantidad}</span>
+        </button>
+
         <button
           class="action-btn repost-btn ${republicoYo ? "active" : ""}"
           data-action="${republicoYo ? "deshacer-repost" : "repost"}"
@@ -633,6 +642,10 @@ document.addEventListener("click", async event => {
     const uri = card?.dataset.uri;
 
     try {
+      if (actionButton.dataset.action === "like") {
+        await api.darMeGusta(sesion.dominio, sesion.username, uri);
+      }
+
       if (actionButton.dataset.action === "repost") {
         await api.republicar(sesion.dominio, sesion.username, uri);
         notify("Republicado.", "success");

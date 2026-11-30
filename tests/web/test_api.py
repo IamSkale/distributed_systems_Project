@@ -100,6 +100,40 @@ def test_republicar_y_deshacer(api):
     assert contenidos(api.get("/api/gamma.local/perfiles/caro@gamma.local/publicaciones")) == []
 
 
+def test_dar_me_gusta_alterna_y_es_por_servidor(api):
+    uri = buscar(
+        api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋"
+    )["uri"]
+    assert buscar(api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋")[
+        "likes"
+    ] == {"cantidad": 0, "le_gusta": False}
+
+    r = api.post("/api/alpha.local/usuarios/ana/me-gusta", json={"uri": uri})
+    assert r.status_code == 200
+    assert r.json() == {"cantidad": 1, "le_gusta": True}
+
+    con_like = buscar(api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋")
+    assert con_like["likes"] == {"cantidad": 1, "le_gusta": True}
+
+    # dani no le dio me gusta: ve la cantidad, pero `le_gusta` es para él, no para ana.
+    dani_ve = buscar(
+        api.get(
+            "/api/alpha.local/perfiles/@beto@beta.local/publicaciones",
+            params={"visto_por": "dani"},
+        ).json(),
+        "Hola desde beta 👋",
+    )
+    assert dani_ve["likes"] == {"cantidad": 1, "le_gusta": False}
+
+    # No se federó: en gamma (que también conoce esta publicación) el contador es propio.
+    assert buscar(api.get("/api/gamma.local/usuarios/caro/inicio").json(), "Hola desde beta 👋")[
+        "likes"
+    ] == {"cantidad": 0, "le_gusta": False}
+
+    r = api.post("/api/alpha.local/usuarios/ana/me-gusta", json={"uri": uri})
+    assert r.json() == {"cantidad": 0, "le_gusta": False}
+
+
 def test_eliminar_se_propaga(api):
     uri = api.get("/api/beta.local/perfiles/@beto@beta.local/publicaciones").json()[-1]["uri"]
     assert api.post("/api/beta.local/usuarios/beto/eliminar", json={"uri": uri}).status_code == 200

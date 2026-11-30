@@ -264,6 +264,50 @@ def test_eliminar_dos_veces_no_hace_nada(alpha):
     assert alpha.eliminar("dani", publicacion.uri).entregas == []
 
 
+# --- Me gusta (D18: local, no se federa) ---
+
+
+def test_dar_me_gusta_alterna_y_no_genera_entregas(alpha):
+    publicacion = alpha.publicar("dani", "hola").valor
+    resultado = alpha.dar_me_gusta("ana", publicacion.uri)
+    assert resultado.entregas == []  # estado local, no viaja a otro servidor
+    assert resultado.valor == {"cantidad": 1, "le_gusta": True}
+
+    resultado = alpha.dar_me_gusta("ana", publicacion.uri)
+    assert resultado.valor == {"cantidad": 0, "le_gusta": False}
+
+
+def test_likes_cuenta_varios_usuarios_y_respeta_visto_por(alpha):
+    publicacion = alpha.publicar("dani", "hola").valor
+    alpha.dar_me_gusta("ana", publicacion.uri)
+    alpha.dar_me_gusta("eva", publicacion.uri)
+
+    assert alpha.likes([publicacion.uri], visto_por="ana") == {
+        publicacion.uri: {"cantidad": 2, "le_gusta": True}
+    }
+    assert alpha.likes([publicacion.uri], visto_por="dani") == {
+        publicacion.uri: {"cantidad": 2, "le_gusta": False}
+    }
+    assert alpha.likes([publicacion.uri]) == {publicacion.uri: {"cantidad": 2, "le_gusta": False}}
+
+
+def test_no_se_puede_dar_me_gusta_a_lo_que_no_se_conoce_o_no_se_puede_ver(alpha):
+    with pytest.raises(NoEncontrado):
+        alpha.dar_me_gusta("ana", "https://alpha.local/posts/no-existe")
+
+    alpha.seguir("dani", "@eva@alpha.local")  # pendiente: eva es protegida
+    privada = alpha.publicar("eva", "solo seguidores", "followers").valor
+    with pytest.raises(NoEncontrado):
+        alpha.dar_me_gusta("dani", privada.uri)
+
+
+def test_eliminar_borra_los_me_gusta(alpha):
+    publicacion = alpha.publicar("dani", "hola").valor
+    alpha.dar_me_gusta("ana", publicacion.uri)
+    alpha.eliminar("dani", publicacion.uri)
+    assert alpha.likes([publicacion.uri]) == {publicacion.uri: {"cantidad": 0, "le_gusta": False}}
+
+
 # --- Perfil y estado ---
 
 

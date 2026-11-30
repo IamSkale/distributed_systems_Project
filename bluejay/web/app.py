@@ -82,7 +82,9 @@ def json_actor(uri: str, nombres: dict[str, str | None]) -> dict[str, Any]:
     return {"uri": uri, "handle": handle_desde_uri(uri), "nombre": nombres.get(uri)}
 
 
-def json_publicacion(p: Publicacion, nombres: dict[str, str | None]) -> dict[str, Any]:
+def json_publicacion(
+    p: Publicacion, nombres: dict[str, str | None], likes: dict[str, dict[str, Any]] | None = None
+) -> dict[str, Any]:
     return {
         "uri": p.uri,
         "autor": json_actor(p.autor, nombres),
@@ -90,6 +92,7 @@ def json_publicacion(p: Publicacion, nombres: dict[str, str | None]) -> dict[str
         "visibilidad": str(p.visibilidad),
         "publicada": fecha_a_texto(p.publicada),
         "republicable": p.es_republicable,
+        "likes": (likes or {}).get(p.uri, {"cantidad": 0, "le_gusta": False}),
     }
 
 
@@ -101,9 +104,13 @@ def json_republicacion(r: Republicacion, nombres: dict[str, str | None]) -> dict
     }
 
 
-def json_elemento(e: ElementoLinea, nombres: dict[str, str | None]) -> dict[str, Any]:
+def json_elemento(
+    e: ElementoLinea,
+    nombres: dict[str, str | None],
+    likes: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     return {
-        **json_publicacion(e.publicacion, nombres),
+        **json_publicacion(e.publicacion, nombres, likes),
         "republicacion": None
         if e.republicacion is None
         else json_republicacion(e.republicacion, nombres),
@@ -111,13 +118,19 @@ def json_elemento(e: ElementoLinea, nombres: dict[str, str | None]) -> dict[str,
 
 
 async def json_linea(
-    backend: Backend, dominio: str, elementos: list[ElementoLinea]
+    backend: Backend,
+    dominio: str,
+    elementos: list[ElementoLinea],
+    visto_por: str | None = None,
 ) -> list[dict[str, Any]]:
     uris = {e.publicacion.autor for e in elementos} | {
         e.republicacion.actor for e in elementos if e.republicacion
     }
     nombres = await backend.nombres(dominio, sorted(uris))
-    return [json_elemento(e, nombres) for e in elementos]
+    likes = await backend.llamar(
+        dominio, "likes", [e.publicacion.uri for e in elementos], visto_por
+    )
+    return [json_elemento(e, nombres, likes) for e in elementos]
 
 
 async def json_actores(backend: Backend, dominio: str, uris: list[str]) -> list[dict[str, Any]]:
@@ -219,7 +232,7 @@ def crear_app(backend: Backend | None = None, semilla: bool = True) -> FastAPI:
     @app.get("/api/{dominio}/usuarios/{username}/inicio", tags=["líneas de tiempo"])
     async def inicio(dominio: str, username: str, limite: int = 20) -> list[dict]:
         elementos = await backend.llamar(dominio, "linea_inicio", username, limite)
-        return await json_linea(backend, dominio, elementos)
+        return await json_linea(backend, dominio, elementos, username)
 
     @app.get("/api/{dominio}/perfiles/{handle}/publicaciones", tags=["líneas de tiempo"])
     async def publicaciones_de_perfil(
@@ -228,7 +241,7 @@ def crear_app(backend: Backend | None = None, semilla: bool = True) -> FastAPI:
         elementos = await backend.llamar(
             dominio, "linea_perfil", a_handle(handle), visto_por, limite
         )
-        return await json_linea(backend, dominio, elementos)
+        return await json_linea(backend, dominio, elementos, visto_por)
 
     # --- Publicaciones ---
 
@@ -252,6 +265,11 @@ def crear_app(backend: Backend | None = None, semilla: bool = True) -> FastAPI:
         republicacion = await backend.llamar(dominio, "republicar", username, cuerpo.uri)
         nombres = await backend.nombres(dominio, [republicacion.actor])
         return json_republicacion(republicacion, nombres)
+
+    @app.post("/api/{dominio}/usuarios/{username}/me-gusta", tags=["publicaciones"])
+    async def dar_me_gusta(dominio: str, username: str, cuerpo: RefPublicacion) -> dict:
+        """Alterna el "me gusta": no se federa, es estado local del servidor (D18)."""
+        return await backend.llamar(dominio, "dar_me_gusta", username, cuerpo.uri)
 
     @app.post("/api/{dominio}/usuarios/{username}/deshacer-republicacion", tags=["publicaciones"])
     async def deshacer_republicacion(dominio: str, username: str, cuerpo: RefPublicacion) -> dict:

@@ -54,7 +54,8 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
     "uri": "https://alpha.local/activities/0fdb…",
     "actor": { "uri": "…", "handle": "@ana@alpha.local", "nombre": "Ana" },
     "publicada": "2026-11-23T21:51:05.895107Z"
-  }
+  },
+  "likes": { "cantidad": 3, "le_gusta": false }
 }
 ```
 
@@ -62,6 +63,7 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
 - La lista ya viene **ordenada** (más reciente primero) y **sin duplicados**: una publicación aparece una sola vez aunque la hayan republicado varios (D10).
 - `visibilidad`: `"public"` o `"followers"` (mostrar un candado). Si `republicable` es `false`, deshabilitar el botón de republicar.
 - Para saber si el usuario actual puede eliminar: `autor.handle == "@<username>@<dominio>"`.
+- `likes.cantidad` es el conteo **de este servidor** (no se federa, D18): dos servidores pueden mostrar números distintos para la misma publicación. `likes.le_gusta` es si `visto_por` ya le dio "me gusta".
 
 **Perfil**
 
@@ -108,6 +110,7 @@ El perfil de un usuario **remoto** muestra solo lo que ese servidor conoce: pued
 | POST | `/api/{dominio}/usuarios/{username}/eliminar` | `{"uri"}` | `{"ok": true}` |
 | POST | `/api/{dominio}/usuarios/{username}/republicar` | `{"uri"}` | `{"uri", "actor", "publicada"}` |
 | POST | `/api/{dominio}/usuarios/{username}/deshacer-republicacion` | `{"uri"}` (de la publicación original) | `{"ok": true}` |
+| POST | `/api/{dominio}/usuarios/{username}/me-gusta` | `{"uri"}` | `{"cantidad", "le_gusta"}` (alterna; D18, no se federa) |
 
 ### Seguimiento
 
@@ -144,8 +147,8 @@ Esta es la correspondencia de cada función de la maqueta original:
 | `solicitudes_pendientes()` | `GET …/solicitudes` | |
 | `aceptar(solicitudId)` | `POST …/aceptar` | Añadir **rechazar** (`POST …/rechazar`). |
 | `buscar(termino)` | — | **No hay búsqueda.** Alternativa: un campo para escribir un handle (`@beto@beta.local`) y abrir su perfil. |
-| `dar_me_gusta(id)` | — | **Fuera de la Entrega 1** (`plan_entrega_1.md`, sección 1): ocultar. |
+| `dar_me_gusta(id)` | `POST …/me-gusta` | Alterna; conteo **local, no federado** (D18). |
 | `actualizar_perfil(datos)` | — | **Fuera de la Entrega 1**: ocultar. |
-| `likes`, `comentarios` | — | No existen: ocultar los contadores. |
+| comentarios | — | **Fuera de la Entrega 1** (`plan_entrega_1.md`, sección 1): ocultar. |
 
 **Para la demo** conviene un panel con los tres servidores y un interruptor de conexión por servidor (`PUT /api/servidores/{dominio}/conexion`), mostrando sus `pendientes`. Así se ve cómo converge el sistema tras una desconexión.

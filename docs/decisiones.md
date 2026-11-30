@@ -323,3 +323,24 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 **Consecuencias.**
 - Mientras un método espera una respuesta remota, el actor atiende otras llamadas. Esto evita el *deadlock*, pero el estado puede cambiar durante el `await`, y por eso existe la regla de volver a verificar.
 - La vivacidad (Conf. 3) depende de que toda espera tenga *timeout*.
+
+---
+
+## D18. "Me gusta": estado local, no se federa
+
+**Contexto.**
+- `plan_entrega_1.md`, sección 1, deja los "me gusta" y los comentarios fuera del alcance de la Entrega 1: no hay modelo, actividad ni endpoint para ellos en el contrato original.
+- Aun así, a diferencia de un comentario (contenido nuevo, con su propio autor y visibilidad), un "me gusta" es solo un contador por publicación: el caso más simple para agregar sin tocar el contrato de federación.
+- Federarlo de verdad necesitaría un tipo de actividad `Like`/`Undo(Like)` (como en ActivityPub) y que cada servidor que tiene una copia de la publicación reenvíe el conteo a su origen, para que sea un único número consistente entre servidores (la "fuente de verdad" sigue siendo del origen, D2).
+
+**Decisión.**
+- `dar_me_gusta` es un método más de `ServidorBlueJay` (como `publicar` o `eliminar`), pero a diferencia de esos, **no genera ninguna `Entrega`**: alterna un conjunto en memoria (`_likes: dict[uri, set[actor]]`) y devuelve el nuevo conteo. No viaja a otro servidor.
+- Cada servidor que conoce una copia de la publicación (el origen o un servidor con un seguidor que la recibió) lleva su **propio** conteo, igual que ya pasa con los perfiles remotos ("vista local y parcial", `docs/visibilidad.md`, sección 4): dos servidores pueden mostrar un número distinto de "me gusta" para la misma publicación.
+
+**Alternativas.**
+- *Actividad `Like` federada hacia el origen:* da un conteo único y consistente, pero amplía el contrato de federación (una actividad más, un `inbox` que la procese, reintentos si el origen está caído) para una función que la entrega no pedía. Queda para la entrega final si hace falta.
+- *Solo en el frontend (sin backend):* ni persiste entre pedidos ni se puede probar contra el núcleo o los actores de Ray; no demuestra nada de la arquitectura distribuida.
+
+**Consecuencias.**
+- Es observable y testeable igual que el resto de la API (`tests/dominio/test_servidor.py`, `tests/federacion/test_me_gusta.py` con actores de Ray reales, `tests/web/test_api.py`), pero el número que ve un usuario depende de qué servidor atendió el pedido.
+- Al eliminar una publicación se borran también sus "me gusta" (mismo criterio que con `_enviada_a`): no tiene sentido mantener un contador de algo que ya no existe.

@@ -105,6 +105,9 @@ class ServidorBlueJay:
         self._pendientes: dict[str, list[Republicacion]] = {}  # original -> Announce (D12)
         self._enviada_a: dict[str, set[str]] = {}  # URI propia -> servidores con copia (D13)
 
+        # "Me gusta" (D18): estado local, no se federa.
+        self._likes: dict[str, set[str]] = {}  # URI de publicación -> URIs de quien le dio
+
     # --- Utilidades -----------------------------------------------------------------
 
     def _es_local(self, uri: str) -> bool:
@@ -220,6 +223,7 @@ class ServidorBlueJay:
             self._enviada_a.pop(republicacion.uri, None)
         for linea in self._inicio.values():
             linea.quitar_publicacion(uri)
+        self._likes.pop(uri, None)
 
     def _republicacion_de(self, actor: str, uri_publicacion: str) -> Republicacion | None:
         for republicacion in self._republicaciones.values():
@@ -312,6 +316,40 @@ class ServidorBlueJay:
         enviar_a = self._enviada_a.pop(republicacion.uri, set())
         undo = act.crear_undo(act.crear_announce(republicacion))
         return Resultado(None, self._entregas(enviar_a, undo))
+
+    def dar_me_gusta(self, username: str, uri: str) -> Resultado[dict[str, Any]]:
+        """Alterna el "me gusta" del usuario sobre una publicación que este servidor
+        conoce (propia o copia). No genera actividades: es estado local, no federado
+        (D18) — a diferencia de publicar/republicar/eliminar, que si viajan entre
+        servidores."""
+        usuario = self._usuario(username)
+        publicacion = self._publicaciones.get(uri)
+        if publicacion is None or not self._puede_ver(publicacion, usuario.uri):
+            raise NoEncontrado(f"No se conoce la publicación {uri!r}")
+        quienes = self._likes.setdefault(uri, set())
+        if usuario.uri in quienes:
+            quienes.discard(usuario.uri)
+            le_gusta = False
+        else:
+            quienes.add(usuario.uri)
+            le_gusta = True
+        return Resultado({"cantidad": len(quienes), "le_gusta": le_gusta})
+
+    def likes(self, uris: list[str], visto_por: str | None = None) -> dict[str, dict[str, Any]]:
+        """Cantidad de "me gusta" de cada URI y si `visto_por` ya dio alguno.
+
+        Una sola llamada para toda una línea de tiempo (en Ray, un solo viaje al
+        actor), igual que `nombres`.
+        """
+        observador = self._observador(visto_por)
+        resultado: dict[str, dict[str, Any]] = {}
+        for uri in uris:
+            quienes = self._likes.get(uri, set())
+            resultado[uri] = {
+                "cantidad": len(quienes),
+                "le_gusta": observador is not None and observador in quienes,
+            }
+        return resultado
 
     # --- API local: seguimiento -------------------------------------------------------
 
@@ -668,4 +706,5 @@ class ServidorBlueJay:
             "seguimientos": len(self._seguimientos),
             "actividades_procesadas": len(self._procesadas),
             "dependencias_pendientes": sum(len(r) for r in self._pendientes.values()),
+            "me_gusta": sum(len(quienes) for quienes in self._likes.values()),
         }
