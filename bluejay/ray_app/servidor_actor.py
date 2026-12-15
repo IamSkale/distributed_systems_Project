@@ -8,6 +8,7 @@ corre en una tarea de fondo para no bloquear el `inbox` que la originó.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import ray
@@ -19,7 +20,11 @@ from bluejay.dominio.servidor import Resultado, ServidorBlueJay
 from bluejay.ray_app.config import ConfigRay
 from bluejay.ray_app.directorio import Directorio
 from bluejay.ray_app.entregador import EntregadorActor
-from bluejay.ray_app.excepciones import ERRORES_TRANSPORTE, ServidorNoDisponible
+from bluejay.ray_app.excepciones import (
+    ERRORES_TRANSPORTE,
+    ServidorNoDisponible,
+    ServidorSinNodo,
+)
 
 # Métodos de `ServidorBlueJay` que pueden invocarse por `llamar` (los de federación quedan
 # fuera: tienen su propio método en el actor). Debe coincidir con `bluejay.web.backend.METODOS`;
@@ -183,6 +188,10 @@ class ServidorActor:
     async def ping(self) -> bool:
         return True
 
+    async def nodo(self) -> str:
+        """ID del nodo de Ray donde corre este servidor (D19: observabilidad y pruebas)."""
+        return ray.get_runtime_context().get_node_id()
+
     async def online(self) -> bool:
         return self._online
 
@@ -208,26 +217,102 @@ class ServidorActor:
         ray.kill(self._entregador)
 
 
-def levantar_servidores(
-    dominios: tuple[str, ...], config: ConfigRay | None = None, namespace: str = "bluejay"
-) -> dict[str, ActorHandle]:
-    """Crea un `ServidorActor` y su `EntregadorActor` por cada dominio.
+PREFIJO_RECURSO = "bluejay_"
 
-    Solo el `ServidorActor` se registra con nombre (D16): es lo único que otros
-    servidores resuelven por dominio. Devuelve los handles ya listos (`ping` respondido),
-    para evitar la carrera entre crear un actor con nombre y que el registro en el GCS
-    esté disponible para quien lo resuelva después.
+
+def recurso_de(dominio: str) -> str:
+    """Recurso propio del nodo que aloja a `dominio` (D19): `beta.local` -> `bluejay_beta`.
+
+    Se usa la primera etiqueta del dominio porque es lo que se escribe a mano en
+    `ray start --resources=...` en cada dispositivo. Los caracteres que no son letras,
+    dígitos ni `_` se cambian por `_`. Dos dominios con la misma primera etiqueta
+    (`beta.local` y `beta.org`) comparten recurso: `levantar_servidores` lo rechaza.
+    """
+    etiqueta = dominio.split(".", 1)[0]
+    if not etiqueta:
+        raise ValueError(f"Dominio inválido: {dominio!r}")
+    return PREFIJO_RECURSO + re.sub(r"[^0-9A-Za-z_]", "_", etiqueta)
+
+
+def nombre_entregador(dominio: str) -> str:
+    """Nombre del `EntregadorActor` de `dominio` en modo multinodo. `get_if_exists`
+    necesita un nombre; el `:` evita que choque con el de un `ServidorActor` (un dominio
+    no puede tenerlo)."""
+    return f"entregador:{dominio}"
+
+
+def levantar_servidores(
+    dominios: tuple[str, ...],
+    config: ConfigRay | None = None,
+    namespace: str = "bluejay",
+    *,
+    multinodo: bool = False,
+    timeout_arranque: float = 30.0,
+) -> dict[str, ActorHandle]:
+    """Crea (o, en modo multinodo, recupera) un `ServidorActor` y su `EntregadorActor`
+    por cada dominio.
+
+    Solo el `ServidorActor` se registra con el nombre del dominio (D16): es lo único que
+    otros servidores resuelven. Devuelve los handles ya listos (`ping` respondido), para
+    evitar la carrera entre crear un actor con nombre y que el registro en el GCS esté
+    disponible para quien lo resuelva después.
+
+    - `multinodo=False` (Entrega 1): los actores pertenecen al *driver* que los crea y
+      mueren con él; Ray los ubica donde quiera (en la práctica, el único nodo).
+    - `multinodo=True` (Entrega 2, D19): los dos actores de un dominio piden el recurso
+      `recurso_de(dominio)`, así que Ray solo puede ubicarlos en el dispositivo de ese
+      servidor (y el entregador queda junto a su servidor: un dominio de fallo por
+      dispositivo, Conf. 3). Son `detached`: sobreviven al proceso que los creó (la web
+      del dispositivo puede reiniciarse sin perder el servidor). Con `get_if_exists`, si
+      ya existen se devuelven los mismos, de modo que llamar dos veces es idempotente;
+      ojo: en ese caso se ignoran `config` y los demás argumentos del constructor.
+
+    Si algún servidor no responde en `timeout_arranque` segundos se lanza
+    `ServidorSinNodo` (D17). En modo multinodo el actor queda pendiente en el GCS y se
+    ubicará solo si después se une un nodo con su recurso.
     """
     config = config or ConfigRay()
+    if multinodo:
+        recursos = [recurso_de(d) for d in dominios]
+        repetidos = {r for r in recursos if recursos.count(r) > 1}
+        if repetidos:
+            raise ValueError(f"Dominios que comparten recurso de nodo: {sorted(repetidos)}")
     directorio = Directorio(namespace)
     servidores: dict[str, ActorHandle] = {}
     for dominio in dominios:
-        entregador = EntregadorActor.options(namespace=namespace).remote(
+        opciones_entregador: dict[str, Any] = {"namespace": namespace}
+        opciones_servidor: dict[str, Any] = {"name": dominio, "namespace": namespace}
+        if multinodo:
+            fijar = {
+                "resources": {recurso_de(dominio): 1},
+                "lifetime": "detached",
+                "get_if_exists": True,
+            }
+            opciones_entregador |= fijar | {"name": nombre_entregador(dominio)}
+            opciones_servidor |= fijar
+        entregador = EntregadorActor.options(**opciones_entregador).remote(
             dominio, directorio, config
         )
-        servidor = ServidorActor.options(name=dominio, namespace=namespace).remote(
+        servidor = ServidorActor.options(**opciones_servidor).remote(
             dominio, directorio, entregador, config
         )
         servidores[dominio] = servidor
-    ray.get([s.ping.remote() for s in servidores.values()])
+    _esperar_arranque(servidores, timeout_arranque, multinodo)
     return servidores
+
+
+def _esperar_arranque(servidores: dict[str, ActorHandle], timeout: float, multinodo: bool) -> None:
+    pings = {s.ping.remote(): dominio for dominio, s in servidores.items()}
+    listos, _ = ray.wait(list(pings), num_returns=len(pings), timeout=timeout)
+    ray.get(listos)  # propaga un error del constructor, si lo hubo
+    faltan = sorted(d for ref, d in pings.items() if ref not in listos)
+    if not faltan:
+        return
+    detalle = (
+        "¿algún nodo del clúster ofrece su recurso? ("
+        + ", ".join(f"{d}: {recurso_de(d)}" for d in faltan)
+        + "; ver `ray status`)"
+        if multinodo
+        else "¿el clúster tiene recursos libres?"
+    )
+    raise ServidorSinNodo(f"No arrancaron en {timeout:g} s: {', '.join(faltan)}. {detalle}")

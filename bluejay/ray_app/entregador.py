@@ -47,6 +47,10 @@ class EntregadorActor:
 
     # --- API ------------------------------------------------------------------------
 
+    def nodo(self) -> str:
+        """ID del nodo de Ray donde corre (D19: tiene que ser el mismo que el de su servidor)."""
+        return ray.get_runtime_context().get_node_id()
+
     def iniciar(self) -> None:
         """No-op idempotente: los bucles de entrega arrancan solos al encolar."""
 

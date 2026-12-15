@@ -9,6 +9,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
-
 # Datos locales de los servidores (persistencia opcional)
 data/
+plan_entrega_2.md
