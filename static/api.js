@@ -2,11 +2,17 @@
 // llama a `/api/...` tal cual responde `bluejay.web.app`, sobre `BackendLocal` o
 // `BackendRay` según `BLUEJAY_BACKEND` (la respuesta es idéntica en ambos casos).
 //
-// URL absoluta a propósito: CORS está abierto (docs/api.md) justamente para poder
-// servir `templates/index.html` desde otro servidor de desarrollo (p. ej. Live Server,
-// en otro puerto) apuntando siempre a `uv run python -m bluejay.web`.
+// Mismo origen que sirvió la página (Entrega 2, G.4): en otro dispositivo de la red,
+// `http://127.0.0.1:8000` sería el propio navegador, no el servidor. Así la web de cada
+// dispositivo (`bluejay.nodo`) habla con su propio servidor.
+//
+// Para servir `templates/index.html` desde otro servidor de desarrollo (p. ej. Live
+// Server, en otro puerto), se indica la API con `?api=`:
+//   http://127.0.0.1:5500/templates/index.html?api=http://127.0.0.1:8000
+// (CORS está abierto justamente para eso, docs/api.md).
 
-const BASE = "http://127.0.0.1:8000/api";
+const ORIGEN_API = new URLSearchParams(location.search).get("api") ?? "";
+const BASE = `${ORIGEN_API.replace(/\/+$/, "")}/api`;
 
 function construirQuery(parametros = {}) {
   const entradas = Object.entries(parametros).filter(

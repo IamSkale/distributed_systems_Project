@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=3";
+import { api } from "./api.js?v=4";
 
 const $ = (selector) =>
   document.querySelector(selector);
@@ -93,6 +93,14 @@ async function cargarServidores() {
     `)
     .join("");
 
+  // Con un solo servidor (la web de un dispositivo, `bluejay.nodo`) no hay nada que
+  // elegir: los demás dominios se alcanzan por federación (búsqueda de @usuario@dominio).
+  const unSolo = servidores.length === 1;
+  selectDominio.hidden = unSolo;
+  $('label[for="select-dominio"]').hidden = unSolo;
+  $("#sidebar-dominio").hidden = !unSolo;
+  $("#sidebar-dominio").textContent = unSolo ? servidores[0].dominio : "";
+
   return servidores;
 }
 
@@ -141,6 +149,9 @@ async function iniciarSesion() {
   const usuarios = await cargarUsuarios(dominio);
 
   if (!usuarios.length) {
+    // Un servidor recién creado (sin semilla) no tiene usuarios: se recuerda el dominio
+    // para que "Nuevo usuario" sepa dónde crearlo.
+    sesion = { dominio, username: null };
     throw new Error(
       `${dominio} todavía no tiene usuarios. Creá uno con "Nuevo usuario".`
     );
@@ -208,6 +219,8 @@ async function crearUsuarioNuevo() {
     await cargarUsuarios(sesion.dominio);
     selectUsuario.value = username;
     await cambiarUsuario();
+    // Si la página arrancó sin usuarios, la actualización periódica todavía no corre.
+    if (!intervaloActualizacion) iniciarActualizacionPeriodica();
 
   } catch (error) {
     notify(error.message);

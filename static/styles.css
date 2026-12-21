@@ -80,6 +80,13 @@ body {
     color: var(--jay-blue-bright);
 }
 
+/* Dominio de este dispositivo, cuando la web atiende uno solo (Entrega 2, G.4). */
+.sidebar-dominio {
+    margin-top: 0.35rem;
+    font-size: 0.85rem;
+    color: var(--jay-blue-light);
+}
+
 .sidebar-nav {
     padding: 1rem 0;
     flex: 1;

@@ -26,6 +26,8 @@ from bluejay.dominio.actividades import ActividadInvalida
 from bluejay.dominio.modelos import dominio_de
 from bluejay.dominio.servidor import Resultado
 from bluejay.ray_app.config import ConfigRay
+from bluejay.ray_app.directorio import Directorio
+from bluejay.ray_app.directorio import ServidorDesconocido as DominioNoRegistrado
 from bluejay.ray_app.excepciones import ServidorNoDisponible
 from bluejay.ray_app.servidor_actor import levantar_servidores
 from bluejay.transporte_local import RedLocal
@@ -156,25 +158,61 @@ class BackendLocal:
 
 class BackendRay:
     """`ServidorActor` de Ray, uno por dominio (Etapa D). Mismas firmas que `BackendLocal`;
-    las rutas de la API no saben cuál de los dos tienen debajo (D2, un nivel más arriba)."""
+    las rutas de la API no saben cuál de los dos tienen debajo (D2, un nivel más arriba).
+
+    Dos modos:
+
+    - **Creación** (Entrega 1, por defecto): crea los servidores de `dominios` con
+      `levantar_servidores` y los libera en `cerrar`.
+    - **Conexión** (`conectar=True`, Entrega 2, G.3): no crea nada; resuelve por nombre
+      (`Directorio`, D16) los servidores que ya levantó `bluejay.nodo` y atiende solo a
+      `dominios` (en la práctica, el del dispositivo). Los demás dominios se usan solo
+      para pedirles actores remotos (`obtener_actor`), igual que hace la federación.
+      `cerrar` no los destruye: son `detached` y pertenecen al nodo, no a la web.
+    """
 
     def __init__(
         self,
         dominios: tuple[str, ...] = DOMINIOS_DEMO,
         namespace: str = "bluejay",
         config: ConfigRay | None = None,
+        *,
+        conectar: bool = False,
     ) -> None:
         self._dominios = dominios
         self._config = config or ConfigRay()
-        self._actores: dict[str, ActorHandle] = levantar_servidores(
-            dominios, self._config, namespace
-        )
+        self._conectado = conectar
+        self._directorio = Directorio(namespace)
+        if conectar:
+            try:
+                self._actores: dict[str, ActorHandle] = {
+                    d: self._directorio.resolver(d) for d in dominios
+                }
+            except DominioNoRegistrado as error:
+                raise ServidorDesconocido(
+                    f"{error}: ¿se arrancó `bluejay.nodo` para ese dominio en el clúster?"
+                ) from None
+        else:
+            self._actores = levantar_servidores(dominios, self._config, namespace)
 
     def _exigir(self, dominio: str) -> ActorHandle:
         try:
             return self._actores[dominio]
         except KeyError:
             raise ServidorDesconocido(f"No existe el servidor {dominio!r}") from None
+
+    def _remoto(self, dominio: str) -> ActorHandle | None:
+        """Handle de otro servidor, para `obtener_actor`. En modo conexión se resuelve por
+        nombre en el GCS (D16); `None` si no existe (es un dominio que no está en el
+        clúster: el nombre queda sin resolver, como cuando el origen está caído)."""
+        if dominio in self._actores:
+            return self._actores[dominio]
+        if not self._conectado:
+            return None
+        try:
+            return self._directorio.resolver(dominio)
+        except DominioNoRegistrado:
+            return None
 
     async def _esperar(self, objeto_ref: Any) -> Any:
         try:
@@ -193,13 +231,18 @@ class BackendRay:
         actor = self._exigir(dominio)
         nombres = await self._esperar(actor.llamar.remote("nombres", uris))
         for uri, nombre in nombres.items():
+            if nombre is not None:
+                continue
             origen = dominio_de(uri)
-            if nombre is not None or origen not in self._actores:
+            remoto = self._remoto(origen)
+            if remoto is None:
                 continue
             # obtener_actor: caché de actores remotos (Etapa D, tarea 6).
             try:
-                persona = await self._esperar(self._actores[origen].obtener_actor.remote(uri))
-            except (ServidorNoDisponible, ServidorDesconocido):
+                persona = await self._esperar(remoto.obtener_actor.remote(uri))
+            except (ServidorNoDisponible, ServidorDesconocido, TimeoutError):
+                # Tras un `RayActorError` se vuelve a resolver la próxima vez (D16).
+                self._directorio.invalidar(origen)
                 continue
             if persona is None:
                 continue
@@ -226,7 +269,11 @@ class BackendRay:
 
     async def cerrar(self) -> None:
         """Libera los `ServidorActor` y sus `EntregadorActor` (fuera del protocolo `Backend`:
-        solo lo usa quien creó el backend, p. ej., una prueba al terminar)."""
+        solo lo usa quien creó el backend, p. ej., una prueba al terminar). En modo
+        conexión solo suelta los handles: los servidores siguen vivos en su nodo."""
+        if self._conectado:
+            self._actores.clear()
+            return
         for actor in self._actores.values():
             try:
                 await self._esperar(actor.destruir.remote())

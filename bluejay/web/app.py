@@ -142,14 +142,26 @@ async def json_actores(backend: Backend, dominio: str, uris: list[str]) -> list[
 
 
 def _backend_por_entorno() -> Backend:
-    """`BLUEJAY_BACKEND=ray` levanta los servidores sobre actores de Ray (Etapa D);
-    si no está seteada, sigue con `BackendLocal` (Etapa C)."""
+    """Elige el *backend* según el entorno:
+
+    - sin variables: `BackendLocal` (Etapa C);
+    - `BLUEJAY_BACKEND=ray`: levanta los tres servidores de la demo como actores de Ray
+      en un clúster local nuevo (Etapa D);
+    - `BLUEJAY_BACKEND=ray` + `BLUEJAY_DOMINIO=beta.local`: se conecta al clúster ya
+      levantado (`ray start`) y atiende solo a ese dominio, cuyo servidor ya debe existir
+      (G.3). Lo normal es usar `bluejay.nodo`, que además lo crea.
+    """
     if os.environ.get("BLUEJAY_BACKEND") != "ray":
         return BackendLocal()
     import ray
 
     from bluejay.web.backend import BackendRay
 
+    dominio = os.environ.get("BLUEJAY_DOMINIO")
+    if dominio:
+        if not ray.is_initialized():
+            ray.init(address="auto", namespace="bluejay")
+        return BackendRay((dominio,), conectar=True)
     if not ray.is_initialized():
         ray.init(namespace="bluejay")
     return BackendRay()
@@ -324,4 +336,20 @@ def crear_app(backend: Backend | None = None, semilla: bool = True) -> FastAPI:
     return app
 
 
-app = crear_app()
+_app: FastAPI | None = None
+
+
+def __getattr__(nombre: str) -> Any:
+    """`bluejay.web.app:app` (lo que importa `uvicorn`) se crea recién al pedirlo (PEP 562).
+
+    Así, importar este módulo (por ejemplo desde `bluejay.nodo` o desde una prueba, para
+    usar `crear_app`) no levanta servidores ni se conecta a Ray según el entorno. Con
+    `BLUEJAY_DOMINIO` no hay semilla: los datos de ejemplo suponen los tres dominios de
+    la demo en el mismo backend.
+    """
+    global _app
+    if nombre != "app":
+        raise AttributeError(f"module {__name__!r} has no attribute {nombre!r}")
+    if _app is None:
+        _app = crear_app(semilla=not os.environ.get("BLUEJAY_DOMINIO"))
+    return _app

@@ -74,6 +74,16 @@ BLUEJAY_BACKEND=ray uv run python -m bluejay.web  # BackendRay: los tres servido
 
 En los dos casos: `http://127.0.0.1:8000` (frontend en `/`, documentación interactiva de la API en `/docs`). Arranca con datos de ejemplo en `alpha.local`, `beta.local` y `gamma.local` (quién sigue a quién y qué publicó cada uno, en [docs/api.md](docs/api.md)). El contrato completo de las rutas también está ahí.
 
+#### Un servidor por dispositivo
+
+En un clúster de Ray de varios dispositivos (cada uno unido con `ray start` y el recurso de su dominio), cada dispositivo levanta **solo su** servidor y su web:
+
+```bash
+uv run python -m bluejay.nodo --dominio beta.local          # web en http://<ip-del-dispositivo>:8000
+```
+
+Crea (o recupera, si ya existe) el servidor de ese dominio fijado a este dispositivo y sirve una web que atiende solo a ese dominio: el selector de servidor desaparece y los demás dominios se alcanzan por federación (buscar `@usuario@otro.dominio`). No hay datos de ejemplo: el servidor arranca vacío. Al cerrar la web, el servidor sigue vivo en el clúster. Lo mismo, sin crear el servidor: `BLUEJAY_BACKEND=ray BLUEJAY_DOMINIO=beta.local uv run python -m bluejay.web --host 0.0.0.0`.
+
 Con `BackendRay`, una acción puede tardar un poco más en verse reflejada en otro servidor (la entrega es asíncrona de verdad, D4): el frontend vuelve a pedir la línea cada pocos segundos y al volver a la pestaña, así que no hace falta recargar a mano.
 
 ### Probarlo con la interfaz gráfica
@@ -94,4 +104,4 @@ Con `BackendRay`, repetir el mismo recorrido: la única diferencia visible es qu
 
 #### Frontend servido aparte (p. ej. Live Server)
 
-El frontend no tiene por qué servirse desde `bluejay.web`: CORS está abierto a propósito. Con el backend corriendo en `http://127.0.0.1:8000` (como arriba), `templates/index.html` puede abrirse desde cualquier otro servidor estático de desarrollo (la extensión Live Server de VS Code, o simplemente `python3 -m http.server 5500` desde la raíz del proyecto y abrir `http://127.0.0.1:5500/templates/index.html`): `static/api.js` siempre llama a `http://127.0.0.1:8000/api/...` sin importar desde dónde se sirvió la página.
+El frontend no tiene por qué servirse desde `bluejay.web`: CORS está abierto a propósito. Por defecto, `static/api.js` llama a la API del **mismo origen** que sirvió la página (así la web de cada dispositivo habla con su propio servidor). Para abrir `templates/index.html` desde otro servidor estático de desarrollo (la extensión Live Server de VS Code, o `python3 -m http.server 5500` desde la raíz del proyecto), se indica dónde está la API con `?api=`: `http://127.0.0.1:5500/templates/index.html?api=http://127.0.0.1:8000`.
