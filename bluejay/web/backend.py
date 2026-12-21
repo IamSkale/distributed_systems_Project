@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import ray
@@ -295,6 +296,63 @@ async def _esperar_propagacion(
             return
         await asyncio.sleep(0.05)
     raise TimeoutError("sembrar: una entrega no llegó a tiempo")
+
+
+@dataclass(frozen=True)
+class SemillaDominio:
+    """Datos de ejemplo de **un** dominio: usuarios, seguimientos entre ellos y
+    publicaciones (todo local: no depende de que los demás servidores estén arriba)."""
+
+    usuarios: tuple[tuple[str, str, bool], ...]  # (username, nombre, protegida)
+    seguimientos: tuple[tuple[str, str], ...] = ()  # (username, @seguido@mismo.dominio)
+    publicaciones: tuple[tuple[str, str, str], ...] = ()  # (username, texto, visibilidad)
+
+
+# La parte local de los datos de `sembrar` (G.5), repartida por dominio. Las relaciones
+# entre dominios (Ana sigue a Beto, Caro sigue a Ana, la republicación) no se siembran:
+# en varios dispositivos cada servidor arranca cuando arranca su dispositivo, y se hacen
+# en vivo durante la demo (plan_entrega_2.md, sección 5), que es justamente lo que se
+# quiere mostrar.
+SEMILLAS_POR_DOMINIO: dict[str, SemillaDominio] = {
+    "alpha.local": SemillaDominio(
+        usuarios=(("ana", "Ana", False), ("dani", "Dani", False)),
+        seguimientos=(("dani", "@ana@alpha.local"),),
+        publicaciones=(("ana", "Probando Blue Jay desde alpha", "public"),),
+    ),
+    "beta.local": SemillaDominio(
+        usuarios=(("beto", "Beto", True),),
+        publicaciones=(
+            ("beto", "Hola desde beta 👋", "public"),
+            ("beto", "Esto solo lo ven mis seguidores", "followers"),
+        ),
+    ),
+    "gamma.local": SemillaDominio(usuarios=(("caro", "Caro", False),)),
+}
+
+
+async def sembrar_dominio(backend: Backend, dominio: str) -> bool:
+    """Carga los datos de ejemplo de `dominio` si el servidor está vacío (G.5).
+
+    Devuelve `False` sin tocar nada si ya tiene usuarios: el servidor es `detached` y
+    puede seguir vivo de una ejecución anterior de `bluejay.nodo`, así que volver a
+    arrancar con `--semilla` no debe fallar ni duplicar nada (idempotencia, Conf. 4).
+    """
+    try:
+        semilla = SEMILLAS_POR_DOMINIO[dominio]
+    except KeyError:
+        disponibles = ", ".join(SEMILLAS_POR_DOMINIO)
+        raise ValueError(
+            f"No hay datos de ejemplo para {dominio!r} (hay para: {disponibles})"
+        ) from None
+    if await backend.llamar(dominio, "usuarios"):
+        return False
+    for username, nombre, protegida in semilla.usuarios:
+        await backend.llamar(dominio, "registrar_usuario", username, nombre, protegida)
+    for username, seguido in semilla.seguimientos:
+        await backend.llamar(dominio, "seguir", username, seguido)
+    for username, texto, visibilidad in semilla.publicaciones:
+        await backend.llamar(dominio, "publicar", username, texto, visibilidad)
+    return True
 
 
 async def sembrar(backend: Backend) -> None:

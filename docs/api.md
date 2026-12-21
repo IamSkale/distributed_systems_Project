@@ -21,7 +21,7 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
 
 - El estado está **en memoria**: al reiniciar se pierde y se vuelve a cargar la semilla.
 - El frontend llama a la API del **mismo origen** que sirvió la página. CORS está abierto: también puede servirse desde otro servidor de desarrollo (p. ej., Live Server) indicando la API con `?api=http://127.0.0.1:8000`.
-- **Un servidor por dispositivo** (Entrega 2): `uv run python -m bluejay.nodo --dominio beta.local` sirve la misma API, pero `/api/servidores` devuelve solo su dominio y las rutas de otros dominios responden `404`. Arranca sin datos de ejemplo.
+- **Un servidor por dispositivo** (Entrega 2): `uv run python -m bluejay.nodo --dominio beta.local` sirve la misma API, pero `/api/servidores` devuelve solo su dominio y las rutas de otros dominios responden `404`. Arranca sin datos de ejemplo, salvo con `--semilla` (solo los de su dominio). Ver `despliegue.md`.
 
 ## Conceptos
 

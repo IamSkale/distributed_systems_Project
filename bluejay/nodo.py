@@ -1,6 +1,6 @@
 """Arranca el servidor federado de **este dispositivo** y su web (Entrega 2, Etapa G, D19).
 
-    uv run python -m bluejay.nodo --dominio beta.local [--host 0.0.0.0] [--port 8000]
+    uv run python -m bluejay.nodo --dominio beta.local [--semilla] [--host 0.0.0.0] [--port 8000]
 
 Antes, el dispositivo tiene que haberse unido al clúster de Ray ofreciendo el recurso
 propio de su dominio (ver `docs/despliegue.md`):
@@ -15,17 +15,21 @@ Qué hace (plan_entrega_2.md, 2.3):
    (`levantar_servidores(..., multinodo=True)`): `detached` y fijados con el recurso
    `bluejay_<nombre>`, así que viven en este dispositivo (un dominio de fallo por
    dispositivo, Conf. 3) y sobreviven a que la web se cierre o se reinicie.
-3. Levanta la web de **solo ese dominio** (`BackendRay` en modo conexión, G.3). Los perfiles
+3. Con `--semilla`, si el servidor está vacío, carga los datos de ejemplo de su dominio
+   (`sembrar_dominio`, G.5). Solo hay para `alpha.local`, `beta.local` y `gamma.local`.
+4. Levanta la web de **solo ese dominio** (`BackendRay` en modo conexión, G.3). Los perfiles
    y publicaciones de otros dominios llegan por federación entre actores, como siempre.
 
 Al cerrar la web (Ctrl+C) el servidor **sigue vivo** en el clúster: los demás dispositivos
 le pueden seguir entregando actividades. Para detenerlo del todo: `uv run ray stop` en este
-dispositivo (el actor queda pendiente en el GCS hasta que el nodo vuelva a unirse).
+dispositivo. Hasta la Etapa H (persistencia y `max_restarts`), el servidor muere con su
+nodo y pierde su estado: al volver a unirse, `bluejay.nodo` crea uno nuevo, vacío.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 
 import ray
@@ -35,7 +39,7 @@ from bluejay.ray_app.config import ConfigRay
 from bluejay.ray_app.excepciones import ServidorSinNodo
 from bluejay.ray_app.servidor_actor import levantar_servidores, recurso_de
 from bluejay.web.app import crear_app
-from bluejay.web.backend import BackendRay
+from bluejay.web.backend import SEMILLAS_POR_DOMINIO, BackendRay, sembrar_dominio
 
 
 def _argumentos(argv: list[str] | None) -> argparse.Namespace:
@@ -44,6 +48,11 @@ def _argumentos(argv: list[str] | None) -> argparse.Namespace:
         description="Servidor federado de Blue Jay en este dispositivo, con su web.",
     )
     parser.add_argument("--dominio", required=True, help="p. ej., beta.local")
+    parser.add_argument(
+        "--semilla",
+        action="store_true",
+        help="cargar los datos de ejemplo del dominio si el servidor está vacío",
+    )
     parser.add_argument(
         "--host",
         default="0.0.0.0",
@@ -110,6 +119,11 @@ def main(argv: list[str] | None = None) -> None:
     args = _argumentos(argv)
     dominio = args.dominio
     recurso_de(dominio)  # valida el dominio antes de tocar el clúster
+    if args.semilla and dominio not in SEMILLAS_POR_DOMINIO:
+        raise SystemExit(
+            f"No hay datos de ejemplo para {dominio!r} "
+            f"(hay para: {', '.join(SEMILLAS_POR_DOMINIO)}). Arrancá sin --semilla."
+        )
 
     _conectar(args.address, args.namespace)
     try:
@@ -134,6 +148,11 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Web: http://{args.host}:{args.port}/")
 
         backend = BackendRay((dominio,), args.namespace, conectar=True)
+        if args.semilla:
+            if asyncio.run(sembrar_dominio(backend, dominio)):
+                print(f"Datos de ejemplo cargados en {dominio}.")
+            else:
+                print(f"{dominio} ya tenía usuarios: no se cargan datos de ejemplo.")
         uvicorn.run(crear_app(backend, semilla=False), host=args.host, port=args.port)
     finally:
         # Solo desconecta este *driver*: los actores son `detached` y siguen en el clúster.

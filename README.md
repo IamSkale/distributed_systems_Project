@@ -76,13 +76,13 @@ En los dos casos: `http://127.0.0.1:8000` (frontend en `/`, documentación inter
 
 #### Un servidor por dispositivo
 
-En un clúster de Ray de varios dispositivos (cada uno unido con `ray start` y el recurso de su dominio), cada dispositivo levanta **solo su** servidor y su web:
+En un clúster de Ray de varios dispositivos (cada uno unido con `ray start` y el recurso de su dominio), cada dispositivo levanta **solo su** servidor y su web. Requisitos, cómo formar el clúster, prueba de humo y problemas frecuentes: **[docs/despliegue.md](docs/despliegue.md)**.
 
 ```bash
-uv run python -m bluejay.nodo --dominio beta.local          # web en http://<ip-del-dispositivo>:8000
+uv run python -m bluejay.nodo --dominio beta.local [--semilla]   # web en http://<ip-del-dispositivo>:8000
 ```
 
-Crea (o recupera, si ya existe) el servidor de ese dominio fijado a este dispositivo y sirve una web que atiende solo a ese dominio: el selector de servidor desaparece y los demás dominios se alcanzan por federación (buscar `@usuario@otro.dominio`). No hay datos de ejemplo: el servidor arranca vacío. Al cerrar la web, el servidor sigue vivo en el clúster. Lo mismo, sin crear el servidor: `BLUEJAY_BACKEND=ray BLUEJAY_DOMINIO=beta.local uv run python -m bluejay.web --host 0.0.0.0`.
+Crea (o recupera, si ya existe) el servidor de ese dominio fijado a este dispositivo y sirve una web que atiende solo a ese dominio: el selector de servidor desaparece y los demás dominios se alcanzan por federación (buscar `@usuario@otro.dominio`). Sin `--semilla` el servidor arranca vacío; con `--semilla` carga los datos de ejemplo de **su** dominio (sin relaciones entre dominios, que se hacen en vivo). Al cerrar la web, el servidor sigue vivo en el clúster. Lo mismo, sin crear el servidor: `BLUEJAY_BACKEND=ray BLUEJAY_DOMINIO=beta.local uv run python -m bluejay.web --host 0.0.0.0`.
 
 Con `BackendRay`, una acción puede tardar un poco más en verse reflejada en otro servidor (la entrega es asíncrona de verdad, D4): el frontend vuelve a pedir la línea cada pocos segundos y al volver a la pestaña, así que no hace falta recargar a mano.
 

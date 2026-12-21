@@ -14,7 +14,7 @@ import ray
 from fastapi.testclient import TestClient
 
 from bluejay.web.app import crear_app
-from bluejay.web.backend import BackendRay, ServidorDesconocido
+from bluejay.web.backend import BackendRay, ServidorDesconocido, sembrar_dominio
 
 
 def esperar(condicion, timeout: float = 5.0) -> None:
@@ -93,3 +93,14 @@ def test_cerrar_no_destruye_los_servidores(servidores, namespace, config):
     asyncio.run(backend.cerrar())
     # Son del nodo, no de la web: siguen respondiendo después de cerrarla.
     assert ray.get(servidores["alpha.local"].ping.remote(), timeout=5)
+
+
+def test_semilla_por_dominio_en_su_nodo(backend_alpha, servidores):
+    """G.5: `bluejay.nodo --semilla` siembra solo su dominio, y volver a arrancar no
+    duplica nada (el servidor `detached` sigue vivo entre ejecuciones)."""
+    assert asyncio.run(sembrar_dominio(backend_alpha, "alpha.local"))
+    assert not asyncio.run(sembrar_dominio(backend_alpha, "alpha.local"))
+
+    usuarios = ray.get(servidores["alpha.local"].llamar.remote("usuarios"))
+    assert [u["handle"] for u in usuarios] == ["@ana@alpha.local", "@dani@alpha.local"]
+    assert ray.get(servidores["beta.local"].llamar.remote("usuarios")) == []
