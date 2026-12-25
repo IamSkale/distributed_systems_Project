@@ -1,6 +1,6 @@
 # Cambios remotos, eliminaciones y desconexiones
 
-Qué pasa en Blue Jay cuando algo sale mal entre servidores: qué hace el sistema, qué ve el usuario y cómo converge. Cubre la **Entrega 1 (versión con Ray)**. Las decisiones citadas (D1–D17) están en `decisiones.md`; las conferencias, en la tabla de referencias de ese documento.
+Qué pasa en Blue Jay cuando algo sale mal entre servidores: qué hace el sistema, qué ve el usuario y cómo converge. Cubre la **Entrega 1 (versión con Ray)** y los *crashes* reales de la Etapa H de la Entrega 2 (secciones 10 y 11). Las decisiones citadas (D1–D21) están en `decisiones.md`; las conferencias, en la tabla de referencias de ese documento.
 
 Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cuando la lógica es del núcleo, otra sin Ray en `tests/dominio/test_federacion_manual.py`.
 
@@ -15,7 +15,7 @@ Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cua
 - **Mensajes duplicados o desordenados.** La entrega es *at-least-once* (Conf. 4), así que puede haber duplicados. En Ray el orden por destino está garantizado (D6), pero el modelo no depende de eso: el núcleo tolera el desorden, como hará falta en la versión HTTP.
 - **Mensajes defectuosos.** Una actividad que el receptor rechaza (`ActividadInvalida`) o que lo hace fallar de forma inesperada.
 
-**Qué no se considera.** Los servidores maliciosos (no hay firmas, D15) y la pérdida de estado por un *crash-stop* real: el estado vive en memoria (D3), así que matar un actor borra sus datos. Ver la sección 10.
+**Qué no se considera.** Los servidores maliciosos (no hay firmas, D15) y la pérdida del disco de un dispositivo. En modo de un solo nodo el estado vive en memoria (D3) y matar un actor borra sus datos; en multinodo se persiste (D20, secciones 10 y 11).
 
 **Clasificación de errores en el entregador** (`bluejay/ray_app/entregador.py`):
 
@@ -40,6 +40,8 @@ Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cua
 | 7 | Dejar de seguir con entregas en vuelo | Decisión local en el receptor (D11) | Sí | `test_dejar_de_seguir_en_vuelo.py`, `test_dejar_de_seguir.py` |
 | 8 | Actividad inválida (*poison pill*) | *Dead letter* sin reintentos (D6) | La cola sigue | `test_actividad_invalida.py`, `test_error_inesperado.py` |
 | 9 | Cola llena | Cola acotada + *load shedding* (D6) | **No** para lo descartado | `test_cola_llena.py` |
+| 10 | *Crash* de un servidor o de su dispositivo | SQLite + reinicio del actor (D20, D21) | Sí, cuando vuelve | `tests/multinodo/test_recuperacion.py`, `test_persistencia.py` |
+| 11 | *Crash* entre guardar y entregar | *Outbox* transaccional (D20) + deduplicación (D7) | Sí | `tests/multinodo/test_persistencia.py` |
 
 ---
 
@@ -228,11 +230,51 @@ Es *load shedding*. Una cola sin límite es un anti-patrón: se acumula en memor
 
 ---
 
-## 10. Limitaciones conocidas de esta entrega
+## 10. *Crash* de un servidor
+
+**Escenario.** Se apaga el dispositivo de epsilon con dos publicaciones de Eva todavía sin entregar a alpha, donde Ana la sigue.
+
+**Qué pasa.**
+1. El GCS da el nodo por muerto. Los actores de epsilon quedan esperando: ningún otro nodo ofrece su recurso (D19).
+2. Para los demás es la sección 1: las entregas hacia epsilon fallan con `RayActorError` y se reintentan. Alpha sigue atendiendo a Ana.
+3. Cuando el dispositivo se une otra vez con el mismo recurso, Ray reinicia sus actores ahí. El servidor carga su base y reenvía su *outbox*. No hace falta ejecutar `bluejay.nodo`, salvo para volver a abrir la web.
+
+**Qué ve el usuario.** Eva no puede usar su servidor mientras está apagado. Al volver, encuentra todo lo que se le había confirmado. Ana recibe entonces las dos publicaciones.
+
+**Cómo converge.** Lo que **sale** de epsilon no se pierde. Lo que **va hacia** epsilon depende de los reintentos del remitente: si el apagado dura más de unos 40 s (los 31 s de esperas más el *timeout* de cada intento), se empiezan a perder entregas (sección 2) hasta que exista la reconciliación (D23, Etapa I).
+
+**Prueba.** `test_recuperacion.py` quita el nodo sin apagado ordenado y lo vuelve a agregar. `test_persistencia.py` mata solo los actores.
+
+---
+
+## 11. *Crash* entre guardar y entregar
+
+**Escenario.** Beto publica, beta guarda y responde, y algún proceso muere antes de que la entrega llegue a alpha.
+
+**Qué pasa.** La publicación y su entrega se guardaron en la misma transacción (D20): están las dos o ninguna.
+
+| Qué muere | Cómo se recupera |
+|---|---|
+| Servidor y entregador | El servidor carga el *outbox* y se lo pasa entero al entregador nuevo |
+| Solo el servidor | El entregador sigue entregando; al volver el servidor, le dice hasta qué `id` ya tiene y confirma lo terminado |
+| Solo el entregador | El servidor nota en 1 s que el entregador no tiene nada y le reenvía lo no confirmado |
+| Después de entregar y antes de confirmar | Se entrega dos veces; el receptor descarta la segunda (D7) |
+
+Si el *crash* ocurre **antes** de guardar, el usuario no recibió confirmación y la publicación no existe en ningún lado.
+
+**Qué ve el usuario.** Ana ve las publicaciones en orden y una sola vez.
+
+**Prueba.** `test_entregas_pendientes_llegan_en_orden_y_una_vez` cubre las tres primeras filas. La última es la sección 4, y `test_serializacion.py` comprueba que la deduplicación sobrevive a guardar y cargar.
+
+---
+
+## 12. Limitaciones conocidas
 
 - **Lo que va a *dead letter* no se recupera.** No hay *pull* de reconciliación ni reproceso (secciones 2 y 9). La pérdida de un `Delete` deja contenido eliminado visible en otro servidor.
 - **Las *dead letters* no tienen límite.** La cola de cuarentena crece sin tope; en la entrega final tendría un tamaño máximo o se volcaría a disco.
-- **El estado vive en memoria** (D3). Un *crash-stop* real (Conf. 3) se lleva el estado del servidor, sus colas pendientes y su registro de deduplicación. Por eso las desconexiones se simulan con el modo *offline* (D14). La tarea opcional F.2 (SQLite + `ray.kill` + reinicio) cubriría este caso.
+- **Las *dead letters* no se persisten.** Si el entregador se reinicia, se pierde la lista de lo que no se pudo entregar.
+- **En modo de un solo nodo el estado vive en memoria** (D3): `bluejay.web` y la demo no persisten. Solo lo hace `bluejay.nodo` (D20).
+- **Si se rompe el disco de un dispositivo, se pierde su servidor**: no hay réplicas.
 - **Los *tombstones* y el registro de IDs procesados crecen sin límite** (secciones 3 y 4).
-- **Un único dominio de fallo físico.** En un solo nodo, los tres servidores comparten la máquina (D1). La independencia de los fallos es lógica, no física, hasta la tarea opcional F.3.
+- **Un único dominio de fallo físico en modo de un solo nodo.** Los tres servidores comparten la máquina (D1). En multinodo cada uno tiene su dispositivo (D19), aunque el nodo cabeza sigue siendo un punto único de falla.
 - **El autor no se entera** de que una entrega se perdió.

@@ -292,6 +292,14 @@ classDiagram
 
 **Estado de cada entregador:** una cola FIFO acotada por dominio destino, con la actividad y su contador de intentos (el contador es de cada actividad, no del destino; ver `fallos.md`, 2), un bucle `asyncio` por destino que intenta la cabeza de su cola, y la lista de *dead letters* con su motivo (D6).
 
+**Estado persistido** (solo multinodo, D20), en `data/<dominio>.db`:
+
+| Tabla | Contenido |
+|---|---|
+| `estado` | Una fila: todo el estado del servidor en JSON, con número de versión |
+| `outbox` | Entregas no confirmadas (`id` creciente, destino, actividad). Se insertan en la misma transacción que el estado que las generó |
+| `metadatos` | Encarnación: cuántas veces arrancó el servidor (D21) |
+
 ---
 
 ## 9. Límites conocidos de esta arquitectura
@@ -299,7 +307,7 @@ classDiagram
 | Límite | Consecuencia | Cuándo se resuelve |
 |---|---|---|
 | Todos los actores en una máquina: **un solo dominio de fallo** (Conf. 3) | La independencia de los servidores es lógica, no física | Tarea opcional F.3 (un nodo de Ray por servidor) o versión HTTP |
-| Estado en memoria (D3) | Un *crash* pierde el estado del servidor | Opcional F.2 (SQLite); Postgres en la entrega final |
+| Estado en memoria en modo de un solo nodo (D3) | Un *crash* pierde el estado del servidor | **Resuelto en multinodo** (Etapa H): SQLite por servidor y reinicio del actor (D20, D21) |
 | Sin autenticación entre servidores (D15) | Un servidor podría hacerse pasar por otro dentro del clúster | HTTP Signatures en la entrega final |
 | GCS como registro central (D16) | Punto crítico para el descubrimiento | DNS + WebFinger en la versión HTTP |
 | Sin reconciliación por *pull* | Lo que pasa a *dead letter* no se recupera; un `Delete` perdido deja visible lo eliminado | Trabajo futuro (*push-pull*, Conf. 5) |

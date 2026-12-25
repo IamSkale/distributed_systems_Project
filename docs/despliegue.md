@@ -122,6 +122,7 @@ Opciones:
 | `--semilla` | no | Si el servidor está vacío, carga los datos de ejemplo **de su dominio**: alpha → Ana y Dani (Dani sigue a Ana) y una publicación de Ana; beta → Beto (cuenta protegida) con una publicación pública y una "solo seguidores"; gamma → Caro. No crea relaciones entre dominios: esas se hacen en vivo en la demo. Si el servidor ya tiene usuarios, no hace nada |
 | `--host` | `0.0.0.0` | Dónde escucha la web. Con `0.0.0.0` la alcanza toda la red; `127.0.0.1` la deja solo para este dispositivo |
 | `--port` | `8000` | Puerto de la web |
+| `--datos` | `data/` del proyecto | Directorio de la base SQLite del servidor. Tiene que estar en el disco de **este** dispositivo |
 | `--address` | `auto` | Clúster al que conectarse (`auto` es el que se unió con `ray start` en este dispositivo) |
 | `--timeout-arranque` | `30` | Segundos que espera a que el servidor arranque antes de rendirse (D17) |
 
@@ -163,13 +164,14 @@ Si los cinco pasos funcionan, el clúster, la ubicación de los servidores y la 
 | Acción | Comando | Efecto |
 |---|---|---|
 | Cerrar la web de un dispositivo | Ctrl+C en `bluejay.nodo` | El servidor sigue vivo. Se vuelve a abrir con el mismo comando |
-| Sacar un trabajador del clúster | `uv run ray stop` en ese dispositivo | Su servidor **muere y pierde su estado** (ver abajo). Los demás siguen funcionando, y lo que le envían se reintenta y termina en *dead letter* si no vuelve en unos 31 s (D6, `fallos.md`) |
-| Volver a unirlo | `ray start --address=...` con el mismo recurso y luego `bluejay.nodo` | Se crea un servidor **nuevo, vacío** |
-| Apagar todo | `uv run ray stop` en cada dispositivo: primero los trabajadores y al final la cabeza | — |
+| Sacar un trabajador del clúster | `uv run ray stop` en ese dispositivo | Su servidor se detiene, pero su estado queda en `data/<dominio>.db`. Los demás siguen funcionando, y lo que le envían se reintenta y termina en *dead letter* si no vuelve en unos 31 s (D6, `fallos.md`) |
+| Volver a unirlo | `ray start --address=...` con el mismo recurso | Ray reinicia **el mismo servidor con todo su estado** y salen sus entregas pendientes. `bluejay.nodo` vuelve a abrir la web |
+| Empezar de cero | Con Ray detenido en ese dispositivo, borrar `data/<dominio>.db`, `.db-wal` y `.db-shm` | La próxima vez arranca vacío. No borrarlos con el servidor vivo |
+| Apagar todo | `uv run ray stop` en cada dispositivo: primero los trabajadores y al final la cabeza | El estado queda en disco. Al volver a formar el clúster hay que ejecutar `bluejay.nodo` en cada dispositivo, porque un GCS nuevo no conoce a los actores |
 
 **Límites de esta etapa** (se resuelven o se justifican más adelante; ver `plan_entrega_2.md` §2.4):
 
-- **Sin persistencia todavía (Etapa H).** El estado de cada servidor vive en la memoria de su actor y el actor no se reinicia (`max_restarts` vale 0). Si su dispositivo se apaga, se desconecta o hace `ray stop`, el servidor desaparece con todos sus datos. Es un *crash-stop* (Conf. 3). Con la Etapa H pasa a ser *crash-recovery*: SQLite en el disco del nodo y reinicio automático del actor cuando el nodo vuelve.
+- **Un apagado largo todavía pierde entregas.** El servidor vuelve con su estado (*crash-recovery*, Conf. 3; D20, D21), pero lo que los demás le enviaron durante más de unos 40 s puede haber terminado en *dead letter*. Lo resuelve la reconciliación (Etapa I).
 - **El nodo cabeza es un punto único de falla.** Si se cae el dispositivo 1, se pierde el GCS y deja de funcionar **todo** el clúster, no solo `alpha.local`. Un clúster de Ray tiene un plano de control central (Conf. 2). Por eso en la demo los fallos se provocan en los trabajadores.
 - **Una partición deja sin servicio al lado aislado.** Si un trabajador pierde la red, el GCS lo da por muerto y su servidor también deja de atender a sus propios usuarios. En una federación real, sobre HTTP, cada servidor seguiría atendiendo a los suyos durante la partición. Es el compromiso entre consistencia y disponibilidad de CAP (Conf. 1), que se analiza en `compromisos.md`.
 

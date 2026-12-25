@@ -32,6 +32,7 @@ from bluejay.dominio.modelos import (
     uri_desde_handle,
 )
 from bluejay.dominio.servidor import ErrorOperacion, NoEncontrado
+from bluejay.ray_app.excepciones import ServidorNoDisponible
 from bluejay.web.backend import Backend, BackendLocal, ServidorDesconocido, sembrar
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -195,6 +196,7 @@ def crear_app(backend: Backend | None = None, semilla: bool = True) -> FastAPI:
 
     app.add_exception_handler(NoEncontrado, error(404))
     app.add_exception_handler(ServidorDesconocido, error(404))
+    app.add_exception_handler(ServidorNoDisponible, error(503))  # p. ej., disco lleno (D20)
     app.add_exception_handler(ErrorOperacion, error(400))
     app.add_exception_handler(ValueError, error(400))
 

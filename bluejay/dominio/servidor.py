@@ -78,7 +78,11 @@ class Resultado[T]:
 
 
 class ServidorBlueJay:
-    """Estado en memoria de un servidor (D3) y sus operaciones."""
+    """Estado de un servidor y sus operaciones.
+
+    El núcleo lo mantiene en memoria; la capa de Ray puede persistirlo (D20) con
+    `bluejay.dominio.serializacion`, que hay que actualizar si se agrega un atributo.
+    """
 
     def __init__(self, dominio: str, limite_caracteres: int = LIMITE_CARACTERES) -> None:
         self.dominio = validar_dominio(dominio)

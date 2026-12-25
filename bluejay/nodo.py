@@ -1,6 +1,6 @@
 """Arranca el servidor federado de **este dispositivo** y su web (Entrega 2, Etapa G, D19).
 
-    uv run python -m bluejay.nodo --dominio beta.local [--semilla] [--host 0.0.0.0] [--port 8000]
+    uv run python -m bluejay.nodo --dominio beta.local [--semilla] [--datos <dir>]
 
 Antes, el dispositivo tiene que haberse unido al clúster de Ray ofreciendo el recurso
 propio de su dominio (ver `docs/despliegue.md`):
@@ -22,8 +22,12 @@ Qué hace (plan_entrega_2.md, 2.3):
 
 Al cerrar la web (Ctrl+C) el servidor **sigue vivo** en el clúster: los demás dispositivos
 le pueden seguir entregando actividades. Para detenerlo del todo: `uv run ray stop` en este
-dispositivo. Hasta la Etapa H (persistencia y `max_restarts`), el servidor muere con su
-nodo y pierde su estado: al volver a unirse, `bluejay.nodo` crea uno nuevo, vacío.
+dispositivo.
+
+El estado se guarda en `data/<dominio>.db`, en el disco de este dispositivo (Etapa H, D20).
+Si el dispositivo se apaga, al volver a unirse al clúster con el mismo recurso Ray reinicia
+el servidor con todo su estado y sus entregas pendientes (D21); `bluejay.nodo` solo hace
+falta para volver a abrir la web.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from pathlib import Path
 
 import ray
 import uvicorn
@@ -40,6 +45,10 @@ from bluejay.ray_app.excepciones import ServidorSinNodo
 from bluejay.ray_app.servidor_actor import levantar_servidores, recurso_de
 from bluejay.web.app import crear_app
 from bluejay.web.backend import SEMILLAS_POR_DOMINIO, BackendRay, sembrar_dominio
+
+# Se calcula aquí y no en el actor: Ray ejecuta los actores desde una copia temporal del
+# proyecto, y una ruta relativa a esa copia se perdería.
+DIRECTORIO_DATOS = Path(__file__).resolve().parents[1] / "data"
 
 
 def _argumentos(argv: list[str] | None) -> argparse.Namespace:
@@ -52,6 +61,12 @@ def _argumentos(argv: list[str] | None) -> argparse.Namespace:
         "--semilla",
         action="store_true",
         help="cargar los datos de ejemplo del dominio si el servidor está vacío",
+    )
+    parser.add_argument(
+        "--datos",
+        type=Path,
+        default=DIRECTORIO_DATOS,
+        help="directorio de la base SQLite del servidor (por defecto, data/ del proyecto)",
     )
     parser.add_argument(
         "--host",
@@ -131,7 +146,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             servidor = levantar_servidores(
                 (dominio,),
-                ConfigRay(),
+                ConfigRay(directorio_datos=str(args.datos.resolve())),
                 args.namespace,
                 multinodo=True,
                 timeout_arranque=args.timeout_arranque,

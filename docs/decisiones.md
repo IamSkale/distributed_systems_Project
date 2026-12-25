@@ -1,6 +1,6 @@
 # Decisiones de diseño
 
-Registro de las decisiones de Blue Jay en formato ADR (*Architecture Decision Record*): contexto, decisión, alternativas descartadas y consecuencias. Este documento cubre la **Entrega 1 (versión con Ray)**.
+Registro de las decisiones de Blue Jay en formato ADR (*Architecture Decision Record*): contexto, decisión, alternativas descartadas y consecuencias. Este documento cubre la **Entrega 1 (versión con Ray)** y, de la Entrega 2, las decisiones ya implementadas de la Etapa H (D20 y D21).
 
 Cada decisión se justifica con los conceptos de las conferencias del curso:
 
@@ -53,6 +53,8 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 ---
 
 ## D3. Estado en memoria dentro de cada actor
+
+> **Reemplazada por D20** en el despliegue multinodo (Entrega 2). Sigue vigente para la demo y las mediciones en un solo nodo.
 
 **Contexto.** Ray no es una base de datos: los objetos viven en memoria y no sirven para persistencia a largo plazo (Conf. 2). Un proceso puede morir en cualquier punto sin código de limpieza (*crash-stop*, Conf. 3).
 
@@ -344,3 +346,48 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 **Consecuencias.**
 - Es observable y testeable igual que el resto de la API (`tests/dominio/test_servidor.py`, `tests/federacion/test_me_gusta.py` con actores de Ray reales, `tests/web/test_api.py`), pero el número que ve un usuario depende de qué servidor atendió el pedido.
 - Al eliminar una publicación se borran también sus "me gusta" (mismo criterio que con `_enviada_a`): no tiene sentido mantener un contador de algo que ya no existe.
+
+---
+
+## D20. Persistencia: SQLite por servidor y *outbox* transaccional
+
+**Contexto.**
+- Ray no es una base de datos (Conf. 2): con D3, un *crash* se lleva usuarios, publicaciones, colas y registro de deduplicación.
+- La comunicación persistente guarda el mensaje hasta entregarlo (Conf. 4). La cola de D4 solo es persistente mientras vive el actor.
+- Guardar el estado y encolar la entrega son dos pasos. Si el proceso muere entre los dos, la publicación existe en el origen y nadie más se entera.
+
+**Decisión.**
+- Cada servidor tiene **su archivo SQLite** (`data/<dominio>.db`) en el disco de su nodo, y es el único que lo escribe (*shared-nothing*, Conf. 3).
+- El estado nuevo y las entregas que genera se guardan en **la misma transacción**, **antes** de responder. Entre modificar el núcleo y guardar no hay ningún `await` (D17).
+- Las entregas pasan al entregador **desde el *outbox***, por un único bucle y en orden de `id`. Así el orden FIFO de D6 no depende de qué actor se reinició.
+- Si el disco falla, el núcleo vuelve al último estado guardado y la operación falla con `ServidorNoDisponible` (503 en la web). Un remitente remoto lo trata como error de transporte y reintenta.
+- Se usa `synchronous=FULL`: en modo WAL, `NORMAL` puede perder las últimas transacciones en un corte de energía, que es justo el fallo que se quiere tolerar.
+- Primera versión: se guarda **todo el estado del núcleo serializado** en JSON, con número de versión.
+
+**Alternativas.**
+- *Una tabla por entidad:* cada operación escribiría solo lo que cambia, pero el núcleo dejaría de ser Python puro o habría que duplicar el modelo. Queda para cuando el costo moleste.
+- *Guardar cada tanto (snapshots):* más barato, pero se confirman operaciones que un *crash* borra.
+
+**Consecuencias.**
+- El costo de cada escritura crece con el tamaño del estado, además de un `fsync`. **Falta medirlo** (Etapa L).
+- Al agregar un atributo a `ServidorBlueJay` hay que agregarlo a `serializacion.py`; `test_serializacion.py` falla si se olvida.
+- No se persisten las *dead letters*, los contadores de intentos ni el modo *offline*.
+- Solo se admite en modo multinodo: si los actores no son `detached`, al morir el servidor Ray destruye también a su entregador, porque nadie más lo referencia.
+
+---
+
+## D21. Reinicio tras un *crash*
+
+**Contexto.** Con D20 un servidor puede pasar de *crash-stop* a *crash-recovery* (Conf. 3): se cae, vuelve y sigue desde lo que guardó.
+
+**Decisión.**
+- Los dos actores son `detached` con `max_restarts=-1`. Como piden el recurso de su dominio (D19), Ray los reinicia **solo en su dispositivo**, cuando vuelve al clúster.
+- El constructor del servidor carga el estado, suma uno a su **encarnación** (que usará el detector de fallos, D22) y retoma el *outbox* y las dependencias pendientes (D12).
+- El entregador confirma cada entrega terminada (entregada o *dead letter*) y el servidor borra la fila.
+- Cada lote lleva el último `id` que el servidor cree entregado al entregador, y este responde con el último que aceptó. Si no coinciden, el servidor sigue desde el valor recibido. Un entregador recién reiniciado responde 0 y recibe todo lo no confirmado; uno que sobrevivió no encola nada dos veces. El servidor lo comprueba cada `periodo_outbox` (1 s).
+
+**Alternativas.** *Confirmar antes de entregar* (*at-most-once*): evita duplicados, pero un *crash* pierde entregas.
+
+**Consecuencias.**
+- La entrega sigue siendo *at-least-once* (Conf. 4). Si el *crash* ocurre entre entregar y confirmar, se entrega otra vez y el receptor la descarta (D7), también si el receptor se reinició, porque su registro está en disco.
+- Tras un reinicio, los intentos de cada entrega empiezan de cero.

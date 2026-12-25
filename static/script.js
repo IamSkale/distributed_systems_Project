@@ -21,6 +21,11 @@ let sesion = { dominio: null, username: null };
 let perfilPropio = null; // Perfil (docs/api.md) del usuario de la sesión.
 let activeSection = "inicio";
 let intervaloActualizacion = null;
+let ultimoDibujo = 0; // último dibujo empezado
+let ultimoMostrado = 0; // último dibujo que llegó a la pantalla
+
+// Pantallas que se vuelven a pedir solas. "search" no: se perdería lo que se escribió.
+const SECCIONES_ACTUALIZABLES = ["inicio", "profile", "requests", "settings"];
 
 const escapeHTML = (value = "") =>
   String(value).replace(/[&<>"']/g, c => ({
@@ -73,6 +78,22 @@ function notify(message, type = "info") {
   $("#notifications").append(item);
 
   setTimeout(() => item.remove(), 3200);
+}
+
+// Las pantallas que esperan datos llaman a esto al empezar a dibujarse y, al recibirlos,
+// preguntan si todavía hay que mostrarlos. No, si mientras tanto se cambió de pantalla o de
+// usuario, o si ya se mostró una respuesta más nueva. Un refresco de la misma pantalla no
+// anula al anterior: con un servidor lento, nunca llegaría a verse ninguno.
+function empezarDibujo() {
+  const seccion = activeSection;
+  const quien = sesion; // se reemplaza entera al cambiar de servidor o de usuario
+  const turno = ++ultimoDibujo;
+
+  return () => {
+    if (seccion !== activeSection || quien !== sesion || turno < ultimoMostrado) return false;
+    ultimoMostrado = turno;
+    return true;
+  };
 }
 
 function setHeader(title, subtitle) {
@@ -324,6 +345,7 @@ function listaDePublicaciones(elementos, vacioMensaje) {
 }
 
 async function renderFeed() {
+  const vigente = empezarDibujo();
   composer.hidden = false;
 
   setHeader(
@@ -332,6 +354,7 @@ async function renderFeed() {
   );
 
   const elementos = await api.lineaInicio(sesion.dominio, sesion.username);
+  if (!vigente()) return;
 
   view.innerHTML = listaDePublicaciones(
     elementos,
@@ -340,6 +363,7 @@ async function renderFeed() {
 }
 
 async function renderProfile() {
+  const vigente = empezarDibujo();
   composer.hidden = true;
 
   setHeader("Mi Perfil", "Tu espacio personal en Blue Jay");
@@ -348,6 +372,7 @@ async function renderProfile() {
     api.perfil(sesion.dominio, miHandle(), sesion.username),
     api.publicacionesDePerfil(sesion.dominio, miHandle(), sesion.username)
   ]);
+  if (!vigente()) return;
 
   perfilPropio = perfil;
 
@@ -449,11 +474,13 @@ function tarjetaDePersona(perfil) {
 // --- Solicitudes de seguimiento (cuentas protegidas) --------------------------------
 
 async function renderRequests() {
+  const vigente = empezarDibujo();
   composer.hidden = true;
 
   setHeader("Solicitudes", "Gestiona quién pide seguirte");
 
   const solicitudes = await api.solicitudes(sesion.dominio, sesion.username);
+  if (!vigente()) return;
 
   view.innerHTML = `
     <section class="card">
@@ -597,6 +624,13 @@ async function navigate(section) {
   }
 }
 
+// Vuelve a pedir los datos de la pantalla abierta, sea cual sea en este momento.
+async function actualizarPantalla() {
+  if (SECCIONES_ACTUALIZABLES.includes(activeSection)) {
+    await navigate(activeSection);
+  }
+}
+
 // Crear una publicación.
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -611,7 +645,7 @@ form.addEventListener("submit", async event => {
 
     notify("¡Publicación creada!", "success");
 
-    await renderFeed();
+    await actualizarPantalla();
 
   } catch (error) {
     notify(error.message);
@@ -676,11 +710,7 @@ document.addEventListener("click", async event => {
         notify("Publicación eliminada.", "success");
       }
 
-      if (activeSection === "profile") {
-        await renderProfile();
-      } else {
-        await renderFeed();
-      }
+      await actualizarPantalla();
 
     } catch (error) {
       notify(error.message);
@@ -736,7 +766,7 @@ document.addEventListener("click", async event => {
 
       notify("Solicitud aceptada.", "success");
 
-      await renderRequests();
+      await actualizarPantalla();
 
     } catch (error) {
       notify(error.message);
@@ -753,7 +783,7 @@ document.addEventListener("click", async event => {
 
       notify("Solicitud rechazada.", "success");
 
-      await renderRequests();
+      await actualizarPantalla();
 
     } catch (error) {
       notify(error.message);
@@ -812,14 +842,11 @@ function iniciarActualizacionPeriodica() {
   if (intervaloActualizacion) clearInterval(intervaloActualizacion);
 
   intervaloActualizacion = setInterval(() => {
-    if (document.hidden) return;
-    if (["inicio", "profile", "requests", "settings"].includes(activeSection)) {
-      navigate(activeSection);
-    }
+    if (!document.hidden) actualizarPantalla();
   }, 4000);
 }
 
-window.addEventListener("focus", () => navigate(activeSection));
+window.addEventListener("focus", actualizarPantalla);
 
 // Inicialización.
 try {

@@ -80,6 +80,23 @@ class LineaInicio:
     def __contains__(self, uri_publicacion: object) -> bool:
         return uri_publicacion in self._entradas
 
+    def volcar(self) -> list[tuple[str, list[tuple[str, Republicacion | None]]]]:
+        """Entradas con sus motivos `(actor, republicación)`, en orden (para persistir, D20)."""
+        return [
+            (uri, [(m.actor, m.republicacion) for m in motivos])
+            for uri, motivos in self._entradas.items()
+        ]
+
+    @classmethod
+    def cargar(
+        cls, entradas: Iterable[tuple[str, list[tuple[str, Republicacion | None]]]]
+    ) -> LineaInicio:
+        """Inversa de `volcar`."""
+        linea = cls()
+        for uri, motivos in entradas:
+            linea._entradas[uri] = [_Motivo(actor, rep) for actor, rep in motivos]
+        return linea
+
     def agregar_publicacion(self, publicacion: Publicacion) -> None:
         """Llegó la publicación de alguien a quien el usuario sigue (o la propia)."""
         self._agregar(publicacion.uri, _Motivo(actor=publicacion.autor))

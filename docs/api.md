@@ -19,7 +19,8 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
 | `beta.local` | `beto` (cuenta protegida) | Una publicación pública y una "solo seguidores". |
 | `gamma.local` | `caro` | Caro sigue a Ana y ve la republicación. |
 
-- El estado está **en memoria**: al reiniciar se pierde y se vuelve a cargar la semilla.
+- Con `bluejay.web` el estado está **en memoria**: al reiniciar se pierde y se vuelve a cargar la semilla. Con `bluejay.nodo` se guarda en disco (D20).
+- Si el servidor no puede guardar un cambio (p. ej., disco lleno), responde **503** y el cambio no se aplica.
 - El frontend llama a la API del **mismo origen** que sirvió la página. CORS está abierto: también puede servirse desde otro servidor de desarrollo (p. ej., Live Server) indicando la API con `?api=http://127.0.0.1:8000`.
 - **Un servidor por dispositivo** (Entrega 2): `uv run python -m bluejay.nodo --dominio beta.local` sirve la misma API, pero `/api/servidores` devuelve solo su dominio y las rutas de otros dominios responden `404`. Arranca sin datos de ejemplo, salvo con `--semilla` (solo los de su dominio). Ver `despliegue.md`.
 
