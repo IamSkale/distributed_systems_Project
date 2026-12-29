@@ -96,7 +96,7 @@ def test_visibilidad_se_convierte_desde_texto():
 
 def test_visibilidad_desconocida_falla():
     with pytest.raises(ValueError):
-        publicacion(visibilidad="direct")
+        publicacion(visibilidad="secret")
 
 
 def test_solo_las_publicas_son_republicables():

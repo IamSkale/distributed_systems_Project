@@ -20,6 +20,9 @@ Garantías que implementa (docs/visibilidad.md, sección 7):
 - Una republicación nunca se muestra antes que su original: espera por dependencia (D12,
   consistencia causal de Conf. 6).
 - Una eliminación gana sobre un `Create` atrasado gracias al *tombstone* (D13, Conf. 5).
+- Una edición solo se aplica si su versión es mayor que la guardada, y nunca sobre un
+  *tombstone* (D25).
+- Un bloqueo corta el seguimiento en los dos sentidos y filtra al leer (D26).
 
 Cada método es atómico respecto del estado: no espera nada externo en el medio. La regla
 "volver a verificar tras un `await`" (D17) la cumple la capa de Ray llamando de nuevo al
@@ -30,12 +33,13 @@ original que ya nadie espera).
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from typing import Any
 
 from bluejay.dominio import actividades as act
 from bluejay.dominio.actividades import Actividad, ActividadInvalida, Tipo
-from bluejay.dominio.lineas import ElementoLinea, LineaInicio, ordenar
+from bluejay.dominio.lineas import Cursor, ElementoLinea, LineaInicio, ordenar
 from bluejay.dominio.modelos import (
     ActorRemoto,
     Entrega,
@@ -48,6 +52,7 @@ from bluejay.dominio.modelos import (
     Visibilidad,
     ahora,
     dominio_de,
+    extraer_menciones,
     handle_desde_uri,
     parsear_handle,
     uri_actividad,
@@ -56,7 +61,7 @@ from bluejay.dominio.modelos import (
     uri_publicacion,
     validar_dominio,
 )
-from bluejay.dominio.visibilidad import destinos, puede_ver, servidor_puede_ver
+from bluejay.dominio.visibilidad import destinos, destinos_de, puede_ver, servidor_puede_ver
 
 LIMITE_CARACTERES = 500
 
@@ -104,8 +109,13 @@ class ServidorBlueJay:
         # Líneas de inicio materializadas (D8)
         self._inicio: dict[str, LineaInicio] = {}  # username -> línea
 
+        # Bloqueos (D26): (quien bloquea, a quién). Los de usuarios locales y los que
+        # llegaron con un `Block` remoto contra un usuario local.
+        self._bloqueos: set[tuple[str, str]] = set()
+
         # Federación
-        self._procesadas: set[str] = set()  # IDs de actividades ya aplicadas (D7)
+        # IDs de actividades ya aplicadas (D7) y cuándo, para podarlas (D30).
+        self._procesadas: dict[str, datetime] = {}
         self._pendientes: dict[str, list[Republicacion]] = {}  # original -> Announce (D12)
         self._enviada_a: dict[str, set[str]] = {}  # URI propia -> servidores con copia (D13)
 
@@ -144,12 +154,51 @@ class ServidorBlueJay:
     def _seguidores_aceptados(self, actor: str) -> list[str]:
         return [s.seguidor for s in self._seguimientos_de(actor, EstadoSeguimiento.ACEPTADO)]
 
+    def _hay_bloqueo(self, a: str | None, b: str | None) -> bool:
+        """¿Alguno de los dos bloqueó al otro? (D26)"""
+        return (
+            a is not None
+            and b is not None
+            and ((a, b) in self._bloqueos or (b, a) in self._bloqueos)
+        )
+
     def _puede_ver(self, publicacion: Publicacion, observador: str | None) -> bool:
+        if self._hay_bloqueo(publicacion.autor, observador):
+            return False
         return puede_ver(publicacion, observador, self._seguidores_aceptados(publicacion.autor))
+
+    def _puede_ver_elemento(self, elemento: ElementoLinea, observador: str | None) -> bool:
+        """Como `_puede_ver`, y además oculta lo que trae alguien bloqueado (D26)."""
+        if elemento.republicacion is not None and self._hay_bloqueo(
+            elemento.republicacion.actor, observador
+        ):
+            return False
+        return self._puede_ver(elemento.publicacion, observador)
 
     def _destinos(self, actor: str) -> list[str]:
         """Servidores con al menos un seguidor aceptado de `actor` (D5)."""
         return sorted(destinos(self._seguidores_aceptados(actor), self.dominio))
+
+    def _destinos_publicacion(self, publicacion: Publicacion) -> list[str]:
+        """Como `_destinos`, pero una "directa" va solo a los mencionados (D27)."""
+        seguidores = self._seguidores_aceptados(publicacion.autor)
+        return sorted(destinos_de(publicacion, seguidores, self.dominio))
+
+    def _receptores_publicacion(self, publicacion: Publicacion) -> list[str]:
+        """Usuarios locales en cuyo inicio puede entrar: los de `_receptores` y los
+        mencionados locales. Después se filtra con `_puede_ver`."""
+        receptores = self._receptores(publicacion.autor)
+        for mencion in publicacion.menciones:
+            local = self._usuario_de_uri(mencion)
+            if local is not None and local.username not in receptores:
+                receptores.append(local.username)
+        return receptores
+
+    def _alguien_puede_ver(self, publicacion: Publicacion) -> bool:
+        return any(
+            self._puede_ver(publicacion, uri_actor(self.dominio, username))
+            for username in self._receptores_publicacion(publicacion)
+        )
 
     def _receptores(self, actor: str) -> list[str]:
         """Usuarios locales en cuyo inicio entra lo que hace `actor`: él mismo y sus
@@ -182,14 +231,17 @@ class ServidorBlueJay:
 
     def _repartir_publicacion(self, publicacion: Publicacion) -> None:
         """*Fan-out* al escribir (D8)."""
-        for username in self._receptores(publicacion.autor):
+        for username in self._receptores_publicacion(publicacion):
             if self._puede_ver(publicacion, uri_actor(self.dominio, username)):
                 self._inicio[username].agregar_publicacion(publicacion)
 
     def _repartir_republicacion(self, republicacion: Republicacion) -> None:
         publicacion = self._publicaciones[republicacion.publicacion]
         for username in self._receptores(republicacion.actor):
-            if self._puede_ver(publicacion, uri_actor(self.dominio, username)):
+            observador = uri_actor(self.dominio, username)
+            if self._puede_ver(publicacion, observador) and not self._hay_bloqueo(
+                republicacion.actor, observador
+            ):
                 self._inicio[username].agregar_republicacion(republicacion)
 
     def _guardar_publicacion(self, publicacion: Publicacion) -> None:
@@ -237,25 +289,58 @@ class ServidorBlueJay:
 
     # --- API local: usuarios -------------------------------------------------------
 
-    def registrar_usuario(self, username: str, nombre: str, protegida: bool = False) -> Usuario:
-        """No genera actividades: los demás servidores conocen al usuario al seguirlo."""
+    def registrar_usuario(
+        self, username: str, nombre: str, protegida: bool = False, clave_hash: str | None = None
+    ) -> Usuario:
+        """No genera actividades: los demás servidores conocen al usuario al seguirlo.
+
+        `clave_hash` lo calcula la web (argon2, D29); sin él, el usuario no puede iniciar
+        sesión (modo abierto de la Entrega 1)."""
         if username in self._usuarios:
             raise ErrorOperacion(f"El usuario {username!r} ya existe en {self.dominio}")
+        if not nombre.strip():
+            raise ErrorOperacion("El nombre no puede estar vacío")
         usuario = Usuario(
-            username=username, dominio=self.dominio, nombre=nombre, protegida=protegida
+            username=username,
+            dominio=self.dominio,
+            nombre=nombre,
+            protegida=protegida,
+            clave_hash=clave_hash,
         )
         self._usuarios[username] = usuario
         self._inicio[username] = LineaInicio()
         return usuario
 
+    def credencial(self, username: str) -> str | None:
+        """Hash de la contraseña, para que la web la verifique (D29). No sale del servidor:
+        `servir_actor` y `perfil` no lo incluyen."""
+        return self._usuario(username).clave_hash
+
+    def actualizar_perfil(
+        self, username: str, nombre: str | None = None, protegida: bool | None = None
+    ) -> Resultado[dict[str, Any]]:
+        """Cambia el nombre o la cuenta protegida y envía `Update(Person)` a los servidores
+        que tienen al usuario en caché: los de quienes lo siguen y los de quienes él sigue
+        (K.5). Así su nombre se refresca sin esperar a que caduque la caché."""
+        usuario = self._usuario(username)
+        if nombre is not None:
+            if not nombre.strip():
+                raise ErrorOperacion("El nombre no puede estar vacío")
+            usuario.nombre = nombre
+        if protegida is not None:
+            usuario.protegida = protegida
+        enviar_a = {
+            dominio_de(otro)
+            for (seguidor, seguido) in self._seguimientos
+            for otro in (seguidor, seguido)
+            if usuario.uri in (seguidor, seguido)
+        } - {self.dominio}
+        update = act.crear_update_persona(usuario)
+        return Resultado(self.perfil(usuario.handle, username), self._entregas(enviar_a, update))
+
     # --- API local: publicaciones -----------------------------------------------------
 
-    def publicar(
-        self, username: str, texto: str, visibilidad: Visibilidad | str = Visibilidad.PUBLICA
-    ) -> Resultado[Publicacion]:
-        """Crea la publicación, la pone en las líneas locales y devuelve un `Create` por
-        cada servidor con seguidores aceptados (D4, D5)."""
-        usuario = self._usuario(username)
+    def _validar_texto(self, texto: str) -> None:
         if not texto.strip():
             raise ErrorOperacion("La publicación no puede estar vacía")
         if len(texto) > self.limite_caracteres:
@@ -263,17 +348,53 @@ class ServidorBlueJay:
                 f"La publicación tiene {len(texto)} caracteres; el límite es "
                 f"{self.limite_caracteres}"
             )
+
+    def publicar(
+        self, username: str, texto: str, visibilidad: Visibilidad | str = Visibilidad.PUBLICA
+    ) -> Resultado[Publicacion]:
+        """Crea la publicación, la pone en las líneas locales y devuelve un `Create` por
+        cada servidor que debe recibirla (D4, D5): los de los seguidores aceptados o, si es
+        "directa", los de los mencionados (D27)."""
+        usuario = self._usuario(username)
+        self._validar_texto(texto)
+        visibilidad = Visibilidad(visibilidad)
+        menciones = tuple(m for m in extraer_menciones(texto) if m != usuario.uri)
+        if visibilidad is Visibilidad.DIRECTA and not menciones:
+            raise ErrorOperacion(
+                "Una publicación directa tiene que mencionar a alguien (@usuario@servidor)"
+            )
         publicacion = Publicacion(
             uri=uri_publicacion(self.dominio),
             autor=usuario.uri,
             contenido=texto,
-            visibilidad=Visibilidad(visibilidad),
+            visibilidad=visibilidad,
             publicada=ahora(),
+            menciones=menciones,
         )
         self._guardar_publicacion(publicacion)
-        enviar_a = self._destinos(usuario.uri)
+        enviar_a = self._destinos_publicacion(publicacion)
         self._enviada_a[publicacion.uri] = set(enviar_a)
         return Resultado(publicacion, self._entregas(enviar_a, act.crear_create(publicacion)))
+
+    def editar(self, username: str, uri: str, texto: str) -> Resultado[Publicacion]:
+        """Cambia el texto de una publicación propia (D25). Solo el autor edita: hay un único
+        escritor, así que la versión que pone el origen ordena las ediciones sin relojes.
+
+        La visibilidad y la audiencia (menciones) no cambian: editar no puede mostrar algo
+        a quien antes no podía verlo. Se envía `Update` a los servidores que tienen copia."""
+        usuario = self._usuario(username)
+        self._validar_texto(texto)
+        publicacion = self._publicaciones.get(uri)
+        if publicacion is None or publicacion.autor != usuario.uri:
+            raise NoEncontrado(f"{usuario.handle} no tiene una publicación {uri!r}")
+        if texto == publicacion.contenido:
+            return Resultado(publicacion)
+        editada = replace(
+            publicacion, contenido=texto, version=publicacion.version + 1, editada=ahora()
+        )
+        self._publicaciones[uri] = editada  # las líneas guardan URIs: ya muestran la nueva
+        enviar_a = self._enviada_a.get(uri, set())
+        return Resultado(editada, self._entregas(enviar_a, act.crear_update(editada)))
 
     def eliminar(self, username: str, uri: str) -> Resultado[None]:
         """Borra una publicación propia y envía `Delete` a todos los servidores que la
@@ -369,6 +490,11 @@ class ServidorBlueJay:
         if existente is not None:
             return Resultado(existente)
 
+        if self._hay_bloqueo(usuario.uri, seguido):
+            raise ErrorOperacion(
+                f"No se puede seguir a {handle_desde_uri(seguido)}: hay un bloqueo"
+            )
+
         if self._es_local(seguido):
             destino = self._usuario_de_uri(seguido)
             if destino is None:
@@ -398,6 +524,56 @@ class ServidorBlueJay:
             return Resultado(None)
         undo = act.crear_undo(self._follow(seguimiento))
         return Resultado(None, [Entrega(dominio_de(seguido), undo)])
+
+    # --- API local: bloqueos (D26) ------------------------------------------------------
+
+    def _cortar_seguimientos(self, a: str, b: str) -> None:
+        """Borra los seguimientos entre `a` y `b` en los dos sentidos y quita del inicio de
+        los usuarios locales lo que llegó por el otro (D11)."""
+        for seguidor, seguido in ((a, b), (b, a)):
+            if self._seguimientos.pop((seguidor, seguido), None) is not None:
+                local = self._usuario_de_uri(seguidor)
+                if local is not None:
+                    self._inicio[local.username].quitar_actor(seguido)
+
+    def bloquear(self, username: str, handle: str) -> Resultado[None]:
+        """Corta el seguimiento en ambos sentidos y oculta al bloqueado lo del usuario (y
+        viceversa) en este servidor. Si el bloqueado es remoto, se envía `Block` a su
+        servidor, que hace lo mismo del otro lado.
+
+        Límite (D26): lo que ese servidor ya recibió no se puede borrar desde aquí; que lo
+        oculte depende de que se comporte bien (falacia 8, Conf. 1)."""
+        usuario = self._usuario(username)
+        bloqueado = uri_desde_handle(handle)
+        if bloqueado == usuario.uri:
+            raise ErrorOperacion("No te podés bloquear a vos mismo")
+        if self._es_local(bloqueado) and self._usuario_de_uri(bloqueado) is None:
+            raise NoEncontrado(f"No existe el usuario {handle!r}")
+        if (usuario.uri, bloqueado) in self._bloqueos:
+            return Resultado(None)
+        self._bloqueos.add((usuario.uri, bloqueado))
+        self._cortar_seguimientos(usuario.uri, bloqueado)
+        if self._es_local(bloqueado):
+            return Resultado(None)
+        block = act.crear_block(usuario.uri, bloqueado)
+        return Resultado(None, [Entrega(dominio_de(bloqueado), block)])
+
+    def desbloquear(self, username: str, handle: str) -> Resultado[None]:
+        """Quita el bloqueo (y envía `Undo(Block)`). Los seguimientos cortados no vuelven."""
+        usuario = self._usuario(username)
+        bloqueado = uri_desde_handle(handle)
+        if (usuario.uri, bloqueado) not in self._bloqueos:
+            return Resultado(None)
+        self._bloqueos.discard((usuario.uri, bloqueado))
+        if self._es_local(bloqueado):
+            return Resultado(None)
+        # Basta con que el `id` sea nuevo: el receptor deshace por (actor, objeto).
+        undo = act.crear_undo(act.crear_block(usuario.uri, bloqueado))
+        return Resultado(None, [Entrega(dominio_de(bloqueado), undo)])
+
+    def bloqueados(self, username: str) -> list[str]:
+        uri = self._usuario(username).uri
+        return sorted(b for a, b in self._bloqueos if a == uri)
 
     def solicitudes(self, username: str) -> list[str]:
         """URIs de quienes pidieron seguir a `username` y esperan respuesta."""
@@ -445,20 +621,36 @@ class ServidorBlueJay:
 
     # --- Lectura ------------------------------------------------------------------
 
-    def linea_inicio(self, username: str, limite: int = 20) -> list[ElementoLinea]:
-        self._usuario(username)
-        return self._inicio[username].elementos(self._publicaciones, limite)
+    # Todas las líneas se paginan con un cursor (`antes`, D28): el de `lineas.cursor_de`
+    # del último elemento de la página anterior.
+
+    def linea_inicio(
+        self, username: str, limite: int = 20, antes: str | Cursor | None = None
+    ) -> list[ElementoLinea]:
+        observador = self._usuario(username).uri
+        return self._inicio[username].elementos(
+            self._publicaciones,
+            limite,
+            antes,
+            mostrar=lambda e: self._puede_ver_elemento(e, observador),
+        )
 
     def linea_perfil(
-        self, handle: str, visto_por: str | None = None, limite: int = 20
+        self,
+        handle: str,
+        visto_por: str | None = None,
+        limite: int = 20,
+        antes: str | Cursor | None = None,
     ) -> list[ElementoLinea]:
         """Publicaciones y republicaciones de `handle` que este servidor conoce, filtradas
         según quién mira (docs/visibilidad.md, sección 4). De un usuario remoto puede estar
-        incompleta: es una vista local y parcial."""
+        incompleta: es una vista local y parcial. Con un bloqueo de por medio, vacía (D26)."""
         actor = uri_desde_handle(handle)
         if self._es_local(actor) and self._usuario_de_uri(actor) is None:
             raise NoEncontrado(f"No existe el usuario {handle!r}")
         observador = self._observador(visto_por)
+        if self._hay_bloqueo(actor, observador):
+            return []
         elementos = [
             ElementoLinea(p)
             for p in self._publicaciones.values()
@@ -470,7 +662,39 @@ class ServidorBlueJay:
             original = self._publicaciones.get(republicacion.publicacion)
             if original is not None and self._puede_ver(original, observador):
                 elementos.append(ElementoLinea(original, republicacion))
-        return ordenar(elementos, limite)
+        return ordenar(elementos, limite, antes)
+
+    def linea_local(
+        self, visto_por: str | None = None, limite: int = 20, antes: str | Cursor | None = None
+    ) -> list[ElementoLinea]:
+        """Publicaciones **públicas** de los usuarios de este servidor (D28). Sin
+        republicaciones ni no listadas: es la "portada" del servidor."""
+        observador = self._observador(visto_por)
+        return ordenar(
+            (
+                ElementoLinea(p)
+                for p in self._publicaciones.values()
+                if p.es_listada and self._es_local(p.autor) and self._puede_ver(p, observador)
+            ),
+            limite,
+            antes,
+        )
+
+    def linea_federada(
+        self, visto_por: str | None = None, limite: int = 20, antes: str | Cursor | None = None
+    ) -> list[ElementoLinea]:
+        """Publicaciones públicas que **este servidor conoce**, locales o remotas (D28).
+        Como el perfil remoto, es una vista parcial: no es "toda la red"."""
+        observador = self._observador(visto_por)
+        return ordenar(
+            (
+                ElementoLinea(p)
+                for p in self._publicaciones.values()
+                if p.es_listada and self._puede_ver(p, observador)
+            ),
+            limite,
+            antes,
+        )
 
     def perfil(self, handle: str, visto_por: str | None = None) -> dict[str, Any]:
         """Datos del usuario. De un remoto, los de la caché si la hay (`nombre` puede ser None)."""
@@ -490,6 +714,9 @@ class ServidorBlueJay:
             "seguidores": len(self._seguidores_aceptados(actor)) if local else None,
             "siguiendo": len(self.siguiendo(local.username)) if local else None,
             "relacion": str(relacion.estado) if relacion else None,
+            # D26: el observador bloqueó a este actor / este actor bloqueó al observador.
+            "bloqueado": observador is not None and (observador, actor) in self._bloqueos,
+            "te_bloquea": observador is not None and (actor, observador) in self._bloqueos,
         }
 
     def usuarios(self, visto_por: str | None = None) -> list[dict[str, Any]]:
@@ -522,21 +749,54 @@ class ServidorBlueJay:
         if actividad["id"] in self._procesadas:
             return []
         entregas = self._MANEJADORES[Tipo(actividad["type"])](self, actividad)
-        self._procesadas.add(actividad["id"])
+        self._procesadas[actividad["id"]] = ahora()
         return entregas
 
     def _procesar_create(self, actividad: Actividad) -> list[Entrega]:
         uri = actividad["object"]["id"]
         if uri in self._tombstones or uri in self._publicaciones:
             return []  # Delete antes que Create (D13) o duplicado (D7)
-        publicacion = act.publicacion_desde_note(actividad["object"])
-        if publicacion.visibilidad is Visibilidad.SEGUIDORES and not self._receptores(
-            publicacion.autor
-        ):
+        self._guardar_recibida(act.publicacion_desde_note(actividad["object"]))
+        return []
+
+    def _guardar_recibida(self, publicacion: Publicacion) -> None:
+        if publicacion.visibilidad in (
+            Visibilidad.SEGUIDORES,
+            Visibilidad.DIRECTA,
+        ) and not self._alguien_puede_ver(publicacion):
             # Nadie aquí la puede ver (p. ej., llegó después de un Undo(Follow), D11): no se
             # guarda contenido privado que ningún usuario local tiene derecho a leer.
-            return []
+            return
         self._guardar_publicacion(publicacion)
+
+    def _procesar_update(self, actividad: Actividad) -> list[Entrega]:
+        objeto = actividad["object"]
+        if objeto["type"] == act.PERSON:
+            self.guardar_actor_remoto(objeto, dominio_de(actividad["actor"]))
+            return []
+        uri = objeto["id"]
+        if uri in self._tombstones:
+            return []  # el tombstone gana sobre cualquier edición (D25, D13)
+        nueva = act.publicacion_desde_note(objeto)
+        actual = self._publicaciones.get(uri)
+        if actual is None:
+            # No teníamos el original (p. ej., su `Create` fue a dead letter): la edición
+            # trae el `Note` completo, así que vale como si fuera el `Create`.
+            self._guardar_recibida(nueva)
+            return []
+        if nueva.version <= actual.version:
+            return []  # edición vieja o repetida: la versión mayor gana (D25)
+        if nueva.visibilidad != actual.visibilidad or nueva.menciones != actual.menciones:
+            raise ActividadInvalida("Una edición no puede cambiar la visibilidad ni la audiencia")
+        self._publicaciones[uri] = replace(nueva, recibida=actual.recibida)
+        return []
+
+    def _procesar_block(self, actividad: Actividad) -> list[Entrega]:
+        bloqueado = self._usuario_de_uri(actividad["object"])
+        if bloqueado is None:
+            return []  # no es de aquí: nada que cortar ni que ocultar
+        self._bloqueos.add((actividad["actor"], bloqueado.uri))
+        self._cortar_seguimientos(actividad["actor"], bloqueado.uri)
         return []
 
     def _procesar_announce(self, actividad: Actividad) -> list[Entrega]:
@@ -572,8 +832,10 @@ class ServidorBlueJay:
     def _procesar_undo(self, actividad: Actividad) -> list[Entrega]:
         deshecha = actividad["object"]
         # Si la actividad deshecha llegara más tarde (reordenada), ya no tendrá efecto.
-        self._procesadas.add(deshecha["id"])
-        if deshecha["type"] == Tipo.FOLLOW:
+        self._procesadas[deshecha["id"]] = ahora()
+        if deshecha["type"] == Tipo.BLOCK:
+            self._bloqueos.discard((deshecha["actor"], deshecha["object"]))
+        elif deshecha["type"] == Tipo.FOLLOW:
             clave = (deshecha["actor"], deshecha["object"])
             seguimiento = self._seguimientos.get(clave)
             if seguimiento is not None and seguimiento.actividad == deshecha["id"]:
@@ -595,6 +857,8 @@ class ServidorBlueJay:
             raise ActividadInvalida(
                 f"No existe el usuario {actividad['object']!r} en {self.dominio}"
             )
+        if self._hay_bloqueo(actividad["actor"], seguido.uri):
+            return [Entrega(dominio_de(actividad["actor"]), act.crear_reject(actividad))]
         clave = (actividad["actor"], seguido.uri)
         seguimiento = self._seguimientos.get(clave)
         if seguimiento is None:
@@ -634,6 +898,8 @@ class ServidorBlueJay:
 
     _MANEJADORES: dict[Tipo, Callable[[ServidorBlueJay, Actividad], list[Entrega]]] = {
         Tipo.CREATE: _procesar_create,
+        Tipo.UPDATE: _procesar_update,
+        Tipo.BLOCK: _procesar_block,
         Tipo.ANNOUNCE: _procesar_announce,
         Tipo.DELETE: _procesar_delete,
         Tipo.UNDO: _procesar_undo,
@@ -679,7 +945,7 @@ class ServidorBlueJay:
             return
         if uri not in self._pendientes or uri in self._tombstones or uri in self._publicaciones:
             return
-        self._guardar_publicacion(act.publicacion_desde_note(objeto))
+        self._guardar_recibida(act.publicacion_desde_note(objeto))
 
     def descartar_dependencia(self, uri: str) -> None:
         """El origen respondió que el original no existe o no es visible: se abandonan
@@ -697,6 +963,35 @@ class ServidorBlueJay:
         self._actores_remotos[actor.uri] = actor
         return actor
 
+    def dominios_conocidos(self) -> set[str]:
+        """Servidores con los que este tiene relación: los vigila el detector de fallos
+        (D22) y con ellos se reconcilia periódicamente (D23)."""
+        actores = [uri for par in self._seguimientos for uri in par]
+        actores += list(self._actores_remotos) + [b for par in self._bloqueos for b in par]
+        dominios = {dominio_de(uri) for uri in actores}
+        dominios |= {d for destinos_ in self._enviada_a.values() for d in destinos_}
+        return dominios - {self.dominio}
+
+    # --- Límites de crecimiento (D30) -------------------------------------------------
+
+    def podar(self, ventana: timedelta, momento: datetime | None = None) -> dict[str, int]:
+        """Olvida los IDs procesados y los *tombstones* más viejos que `ventana`.
+
+        La ventana tiene que ser **mayor** que todo lo que puede volver a entregar una
+        actividad vieja: los reintentos (D6) y la reconciliación (D23), cuya retención el
+        transporte acota con la misma ventana. Pasado ese plazo, nada puede reaparecer y
+        olvidarla es seguro (Conf. 4: la deduplicación necesita una ventana, no memoria
+        infinita). Usa la hora de pared solo para medir antigüedad, no para ordenar (Conf. 6).
+        """
+        limite = (momento or ahora()) - ventana
+        viejas = [i for i, cuando in self._procesadas.items() if cuando < limite]
+        for id_actividad in viejas:
+            del self._procesadas[id_actividad]
+        tumbas = [u for u, t in self._tombstones.items() if t.eliminada < limite]
+        for uri in tumbas:
+            del self._tombstones[uri]
+        return {"procesadas": len(viejas), "tombstones": len(tumbas)}
+
     # --- Observabilidad -------------------------------------------------------------
 
     def estado(self) -> dict[str, Any]:
@@ -711,4 +1006,5 @@ class ServidorBlueJay:
             "actividades_procesadas": len(self._procesadas),
             "dependencias_pendientes": sum(len(r) for r in self._pendientes.values()),
             "me_gusta": sum(len(quienes) for quienes in self._likes.values()),
+            "bloqueos": len(self._bloqueos),
         }

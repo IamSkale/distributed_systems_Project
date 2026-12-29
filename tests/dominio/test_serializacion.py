@@ -31,6 +31,9 @@ def red_con_todo(red):
     red.hacer("beta.local", beta.eliminar("beto", borrada.uri))
     red.hacer("alpha.local", alpha.republicar("ana", hola.uri))
     red.hacer("alpha.local", alpha.dar_me_gusta("ana", hola.uri))
+    red.hacer("beta.local", beta.editar("beto", hola.uri, "Hola editado 👋"))  # D25
+    red.hacer("beta.local", beta.publicar("beto", "Para @ana@alpha.local", "direct"))  # D27
+    red.hacer("gamma.local", gamma.bloquear("caro", "@beto@beta.local"))  # D26
     alpha.guardar_actor_remoto(beta.servir_actor("https://beta.local/users/beto"), "beta.local")
     # Una republicación que espera a su original (D12): beta no responde.
     otra = red.hacer("beta.local", beta.publicar("beto", "Otra"))

@@ -6,7 +6,7 @@
 
   <title>Blue Jay</title>
 
-  <link rel="stylesheet" href="../static/styles.css?v=4">
+  <link rel="stylesheet" href="../static/styles.css?v=5">
 
   <link
     href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css"
@@ -39,6 +39,12 @@
         </button>
       </div>
 
+      <!-- Modo con sesión (D29): quién entró, en vez de los selectores. -->
+      <div class="session-user" id="session-user" hidden>
+        <i class="fas fa-user-circle"></i>
+        <span id="session-user-name"></span>
+      </div>
+
       <nav class="sidebar-nav">
         <ul>
           <li>
@@ -49,6 +55,17 @@
             >
               <i class="fas fa-home"></i>
               <span>Inicio</span>
+            </a>
+          </li>
+
+          <li>
+            <a
+              href="#explorar"
+              class="nav-link"
+              data-section="explorar"
+            >
+              <i class="fas fa-globe"></i>
+              <span>Explorar</span>
             </a>
           </li>
 
@@ -140,9 +157,11 @@
           <div class="composer-footer">
             <small id="char-count">0/500</small>
 
-            <select id="post-visibility" class="visibility-select">
+            <select id="post-visibility" class="visibility-select" title="Quién puede verla">
               <option value="public">Pública</option>
+              <option value="unlisted">No listada</option>
               <option value="followers">Solo seguidores</option>
+              <option value="direct">Directa (solo mencionados)</option>
             </select>
 
             <button
@@ -181,7 +200,7 @@
 
   <script
     type="module"
-    src="../static/script.js?v=5"
+    src="../static/script.js?v=6"
   ></script>
 </body>
 </html>

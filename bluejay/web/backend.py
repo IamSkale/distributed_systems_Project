@@ -15,6 +15,7 @@ transporte de D2 (Conf. 2), un nivel más arriba.
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -30,36 +31,23 @@ from bluejay.ray_app.config import ConfigRay
 from bluejay.ray_app.directorio import Directorio
 from bluejay.ray_app.directorio import ServidorDesconocido as DominioNoRegistrado
 from bluejay.ray_app.excepciones import ServidorNoDisponible
-from bluejay.ray_app.servidor_actor import levantar_servidores
+
+# Los métodos de `ServidorBlueJay` que la API puede invocar (los de federación quedan
+# fuera). Se importan de `ray_app` (web -> ray_app es la dirección permitida): una sola lista.
+from bluejay.ray_app.servidor_actor import METODOS, levantar_servidores
 from bluejay.transporte_local import RedLocal
+from bluejay.web.sesiones import hashear_clave
 
 DOMINIOS_DEMO = ("alpha.local", "beta.local", "gamma.local")
 
-# Métodos de `ServidorBlueJay` que la API puede invocar (los de federación quedan fuera).
-METODOS = frozenset(
-    {
-        "registrar_usuario",
-        "usuarios",
-        "perfil",
-        "nombres",
-        "publicar",
-        "eliminar",
-        "republicar",
-        "deshacer_republicacion",
-        "seguir",
-        "dejar_de_seguir",
-        "solicitudes",
-        "seguidores",
-        "siguiendo",
-        "aceptar",
-        "rechazar",
-        "linea_inicio",
-        "linea_perfil",
-        "estado",
-        "dar_me_gusta",
-        "likes",
-    }
-)
+# Contraseña de los usuarios de ejemplo (D29). Es de la demo: está en `docs/despliegue.md`.
+CLAVE_SEMILLA = "bluejay"
+
+
+@functools.cache
+def _hash_semilla() -> str:
+    """Un solo *hash* para todos los usuarios de ejemplo: argon2 es lento a propósito."""
+    return hashear_clave(CLAVE_SEMILLA)
 
 
 class ServidorDesconocido(LookupError):
@@ -138,8 +126,15 @@ class BackendLocal:
             self.red.desconectar(dominio)
 
     async def transporte(self, dominio: str) -> dict[str, Any]:
+        """Misma forma que la de `ServidorActor.transporte`. `RedLocal` no tiene detector de
+        fallos ni reconciliación (D22, D23): esas partes van vacías."""
         self._exigir(dominio)
+        dead_letters = [d for d in self.red.dead_letters if d.remitente == dominio]
         return {
+            "total_dead_letters": len(dead_letters),
+            "encarnacion": 1,
+            "pares": [],
+            "reconciliacion": None,
             "pendientes": [
                 {"destino": e.destino, "tipo": e.actividad["type"], "id": e.id_actividad}
                 for _, e in self.red.pendientes(dominio)
@@ -151,8 +146,7 @@ class BackendLocal:
                     "id": d.entrega.id_actividad,
                     "motivo": d.motivo,
                 }
-                for d in self.red.dead_letters
-                if d.remitente == dominio
+                for d in dead_letters
             ],
         }
 
@@ -347,7 +341,9 @@ async def sembrar_dominio(backend: Backend, dominio: str) -> bool:
     if await backend.llamar(dominio, "usuarios"):
         return False
     for username, nombre, protegida in semilla.usuarios:
-        await backend.llamar(dominio, "registrar_usuario", username, nombre, protegida)
+        await backend.llamar(
+            dominio, "registrar_usuario", username, nombre, protegida, _hash_semilla()
+        )
     for username, seguido in semilla.seguimientos:
         await backend.llamar(dominio, "seguir", username, seguido)
     for username, texto, visibilidad in semilla.publicaciones:
@@ -358,10 +354,11 @@ async def sembrar_dominio(backend: Backend, dominio: str) -> bool:
 async def sembrar(backend: Backend) -> None:
     """Datos de ejemplo: el comienzo del guion de la demo (plan_entrega_1.md, sección 5)."""
     a, b, g = DOMINIOS_DEMO
-    await backend.llamar(a, "registrar_usuario", "ana", "Ana")
-    await backend.llamar(a, "registrar_usuario", "dani", "Dani")
-    await backend.llamar(b, "registrar_usuario", "beto", "Beto", protegida=True)
-    await backend.llamar(g, "registrar_usuario", "caro", "Caro")
+    clave = _hash_semilla()
+    await backend.llamar(a, "registrar_usuario", "ana", "Ana", clave_hash=clave)
+    await backend.llamar(a, "registrar_usuario", "dani", "Dani", clave_hash=clave)
+    await backend.llamar(b, "registrar_usuario", "beto", "Beto", protegida=True, clave_hash=clave)
+    await backend.llamar(g, "registrar_usuario", "caro", "Caro", clave_hash=clave)
 
     await backend.llamar(a, "seguir", "ana", "@beto@beta.local")
     await _esperar_propagacion(lambda: backend.llamar(b, "solicitudes", "beto"))

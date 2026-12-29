@@ -1,6 +1,6 @@
 # Cambios remotos, eliminaciones y desconexiones
 
-Qué pasa en Blue Jay cuando algo sale mal entre servidores: qué hace el sistema, qué ve el usuario y cómo converge. Cubre la **Entrega 1 (versión con Ray)** y los *crashes* reales de la Etapa H de la Entrega 2 (secciones 10 y 11). Las decisiones citadas (D1–D21) están en `decisiones.md`; las conferencias, en la tabla de referencias de ese documento.
+Qué pasa en Blue Jay cuando algo sale mal entre servidores: qué hace el sistema, qué ve el usuario y cómo converge. Las secciones 1 a 9 vienen de la **Entrega 1**; las 10 a 16 son de la **Entrega 2**: *crashes* reales (D20, D21), partición y caída del nodo cabeza (D19), detector de fallos (D22), reconciliación (D23), firmas (D24) y ediciones (D25). Las decisiones citadas (D1–D31) están en `decisiones.md`; las conferencias, en la tabla de referencias de ese documento.
 
 Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cuando la lógica es del núcleo, otra sin Ray en `tests/dominio/test_federacion_manual.py`.
 
@@ -15,14 +15,16 @@ Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cua
 - **Mensajes duplicados o desordenados.** La entrega es *at-least-once* (Conf. 4), así que puede haber duplicados. En Ray el orden por destino está garantizado (D6), pero el modelo no depende de eso: el núcleo tolera el desorden, como hará falta en la versión HTTP.
 - **Mensajes defectuosos.** Una actividad que el receptor rechaza (`ActividadInvalida`) o que lo hace fallar de forma inesperada.
 
-**Qué no se considera.** Los servidores maliciosos (no hay firmas, D15) y la pérdida del disco de un dispositivo. En modo de un solo nodo el estado vive en memoria (D3) y matar un actor borra sus datos; en multinodo se persiste (D20, secciones 10 y 11).
+- **Suplantación.** Un proceso del clúster que llama a un `inbox` diciendo ser otro servidor. Lo frenan las firmas (D24, sección 16).
+
+**Qué no se considera.** La pérdida del disco de un dispositivo (no hay réplicas) y un servidor malicioso que, firmando con su propia clave, miente sobre su propio contenido o no borra lo que recibió (límite de D13 y D26). En modo de un solo nodo el estado vive en memoria (D3) y matar un actor borra sus datos; en multinodo se persiste (D20, secciones 10 y 11).
 
 **Clasificación de errores en el entregador** (`bluejay/ray_app/entregador.py`):
 
 | Error | Ejemplo | Qué hace | Por qué |
 |---|---|---|---|
-| De transporte | `ServidorNoDisponible`, `RayActorError`, `ServidorDesconocido`, *timeout* | Reintenta con *backoff*; tras el máximo de intentos, *dead letter* | No es culpa de la actividad: puede funcionar más tarde (Conf. 4) |
-| Rechazo del receptor | `ActividadInvalida` | *Dead letter* directa, sin reintentos | Reintentar no la arregla: es una *poison pill* (Conf. 4) |
+| De transporte | `ServidorNoDisponible`, `RayActorError`, `ServidorDesconocido`, *timeout* | Reintenta con *backoff*; tras el máximo de intentos, *dead letter*. Si el detector ve caído al destino, no cuenta el intento y espera (D22) | No es culpa de la actividad: puede funcionar más tarde (Conf. 4) |
+| Rechazo del receptor | `ActividadInvalida` (también una firma inválida, D24) | *Dead letter* directa, sin reintentos | Reintentar no la arregla: es una *poison pill* (Conf. 4) |
 | Inesperado | cualquier otra excepción del receptor | *Dead letter* directa ("error inesperado") | Igual que una *poison pill*: si no, la cola de ese destino quedaría trabada |
 
 **Valores** (`ConfigRay`): 6 intentos con esperas de 1, 2, 4, 8 y 16 s (31 s en total antes de rendirse), *timeout* de 2 s por llamada y cola de 1000 actividades por destino. En producción las esperas serían de minutos a horas (D6). Las pruebas usan valores más cortos (`config_pruebas`, `config_paciente`).
@@ -32,16 +34,22 @@ Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cua
 | # | Escenario | Mecanismo | ¿Converge? | Prueba con Ray |
 |---|---|---|---|---|
 | 1 | Servidor destino caído | Cola por destino + reintentos (D6, D14) | Sí, al reconectar | `test_destino_caido.py`, `test_offline_reintento.py` |
-| 2 | Reintentos agotados | *Dead letter* (D6) | **No** para lo perdido | `test_reintentos_agotados.py` |
+| 2 | Reintentos agotados | *Dead letter* (D6) + reconciliación (D23) | Sí, desde la Entrega 2 (sección 14) | `test_reintentos_agotados.py` |
 | 3 | `Delete` antes que `Create` | *Tombstone* (D13) | Sí | `test_delete_antes_que_create.py` |
 | 4 | Actividad duplicada | Deduplicación + idempotencia (D7) | Sí | `test_actividad_duplicada.py` |
 | 5 | `Announce` de algo desconocido, origen caído | Pendientes por dependencia + *pull* (D12) | Sí, al volver el origen | `test_announce_origen_caido.py`, `test_republicar_dependencia.py` |
 | 6 | Solicitud pendiente y "solo seguidores" | Destinos y filtro por seguidor aceptado | — (no hay nada que converger) | `test_pendiente_solo_seguidores.py` |
 | 7 | Dejar de seguir con entregas en vuelo | Decisión local en el receptor (D11) | Sí | `test_dejar_de_seguir_en_vuelo.py`, `test_dejar_de_seguir.py` |
 | 8 | Actividad inválida (*poison pill*) | *Dead letter* sin reintentos (D6) | La cola sigue | `test_actividad_invalida.py`, `test_error_inesperado.py` |
-| 9 | Cola llena | Cola acotada + *load shedding* (D6) | **No** para lo descartado | `test_cola_llena.py` |
+| 9 | Cola llena | Cola acotada + *load shedding* (D6) | Sí por reconciliación, dentro de la ventana (D23, D30) | `test_cola_llena.py` |
 | 10 | *Crash* de un servidor o de su dispositivo | SQLite + reinicio del actor (D20, D21) | Sí, cuando vuelve | `tests/multinodo/test_recuperacion.py`, `test_persistencia.py` |
 | 11 | *Crash* entre guardar y entregar | *Outbox* transaccional (D20) + deduplicación (D7) | Sí | `tests/multinodo/test_persistencia.py` |
+| 12 | Partición de un trabajador | Plano de control de Ray (D19) | Sí, al volver la red; el lado aislado queda sin servicio | Manual, en los dispositivos (`despliegue.md`) |
+| 13 | Caída del nodo cabeza | — | **No**: cae todo el clúster | Manual |
+| 14 | Lo perdido se recupera | Números de secuencia + reconciliación (D23) | Sí, dentro de la ventana (D30) | `test_reconciliacion.py`, `test_reintentos_agotados.py` |
+| 15 | Destino caído con detector | Sospecha y encarnación (D22) | Sí, en menos de un período del detector | `test_detector.py` |
+| 16 | Firma inválida o ausente | Ed25519 (D24) | — (se rechaza) | `test_firmas.py` |
+| 17 | Edición concurrente con eliminación o fuera de orden | Versión + *tombstone* (D25) | Sí | `tests/dominio/test_edicion.py` |
 
 ---
 
@@ -93,9 +101,9 @@ Rendirse es una decisión deliberada. Reintentar para siempre haría crecer la m
 | `Undo(Follow)` | El seguido sigue entregando al servidor del exseguidor | Leve: el receptor lo descarta (sección 7). Es tráfico de más |
 | `Delete` | **La copia sigue visible en el destino** | Grave para la privacidad: lo eliminado no desaparece |
 
-**Cómo se resolvería** (fuera del alcance de la Entrega 1). Con *push-pull* (Conf. 5): al reconectarse, gamma le pide a beta lo que cambió desde la última entrega confirmada (publicaciones nuevas y eliminaciones). Eso cubre todas las filas de la tabla, incluido el `Delete`. Una alternativa más simple sería reprocesar las *dead letters* de tipo transporte cuando el destino vuelve a responder.
+**Cómo se resolvió en la Entrega 2.** Con *push-pull* (Conf. 5): cada actividad lleva su número en la secuencia hacia su destino; gamma detecta el hueco (o reconcilia al reconectarse) y beta le reenvía lo que retiene (D23, sección 14). Eso cubre todas las filas de la tabla, incluido el `Delete`. Además, con el detector (D22) un destino que se sabe caído ya no agota sus reintentos (sección 15).
 
-**Prueba.** `test_reintentos_agotados.py` comprueba que la entrega termina en *dead letter* con el motivo correcto, que la publicación sigue en el perfil de Beto, que no llega a gamma al reconectar y que la siguiente sí llega.
+**Prueba.** `test_reintentos_agotados.py` comprueba que la entrega termina en *dead letter* con el motivo correcto, que la publicación sigue en el perfil de Beto, que la siguiente llega y que, con ella, gamma ve el hueco y recupera la perdida en su lugar cronológico.
 
 ---
 
@@ -206,7 +214,7 @@ Si la publicación es pública, alpha guarda una copia que nadie ve. Si es "solo
 
 Lo mismo pasa con un error inesperado del receptor (un fallo interno al procesar): se trata como una *poison pill*, porque reintentar no lo arregla. Si el entregador no lo capturara, el bucle de ese destino moriría con la actividad en la cabeza y la cola quedaría trabada para siempre.
 
-Otros motivos de rechazo: una actividad cuyo `actor` no pertenece al dominio que la entrega (D15), un `Delete` de una publicación ajena, un `Announce` de una publicación "solo seguidores" o campos obligatorios faltantes.
+Otros motivos de rechazo: una actividad sin firma o con una firma que no verifica (D24, sección 16), una cuyo `actor` no pertenece al dominio que la entrega (D15), un `Delete` de una publicación ajena, un `Announce` de una publicación "solo seguidores" o campos obligatorios faltantes.
 
 **Qué ve el usuario.** El seguimiento a `ghost` queda en `pending` en alpha (no llega ningún `Accept`). El seguimiento a Beto funciona normalmente.
 
@@ -241,7 +249,7 @@ Es *load shedding*. Una cola sin límite es un anti-patrón: se acumula en memor
 
 **Qué ve el usuario.** Eva no puede usar su servidor mientras está apagado. Al volver, encuentra todo lo que se le había confirmado. Ana recibe entonces las dos publicaciones.
 
-**Cómo converge.** Lo que **sale** de epsilon no se pierde. Lo que **va hacia** epsilon depende de los reintentos del remitente: si el apagado dura más de unos 40 s (los 31 s de esperas más el *timeout* de cada intento), se empiezan a perder entregas (sección 2) hasta que exista la reconciliación (D23, Etapa I).
+**Cómo converge.** Lo que **sale** de epsilon no se pierde. Lo que **va hacia** epsilon espera en la cola del remitente: a los tres *pings* fallidos el detector de los demás marca caído a epsilon y deja de gastar intentos (D22, sección 15). Si algo igual se pierde en el camino, epsilon lo pide al volver (D23, sección 14).
 
 **Prueba.** `test_recuperacion.py` quita el nodo sin apagado ordenado y lo vuelve a agregar. `test_persistencia.py` mata solo los actores.
 
@@ -268,13 +276,90 @@ Si el *crash* ocurre **antes** de guardar, el usuario no recibió confirmación 
 
 ---
 
-## 12. Limitaciones conocidas
+## 12. Partición de un trabajador
 
-- **Lo que va a *dead letter* no se recupera.** No hay *pull* de reconciliación ni reproceso (secciones 2 y 9). La pérdida de un `Delete` deja contenido eliminado visible en otro servidor.
-- **Las *dead letters* no tienen límite.** La cola de cuarentena crece sin tope; en la entrega final tendría un tamaño máximo o se volcaría a disco.
-- **Las *dead letters* no se persisten.** Si el entregador se reinicia, se pierde la lista de lo que no se pudo entregar.
+**Escenario.** Se corta el wifi del dispositivo de beta durante unos segundos.
+
+**Qué pasa.**
+1. Ray deja de recibir los latidos del nodo de beta y, tras su propio *timeout*, el GCS lo da por muerto. Sus actores quedan "reiniciándose" hasta que vuelva un nodo con `bluejay_beta` (D19, D21).
+2. Para alpha y gamma, beta se ve caída: el detector la marca así (D22) y lo que le envían espera sin gastar intentos.
+3. **Beta queda sin servicio aunque su equipo funcione**: su web no puede hablar con un actor que Ray considera muerto.
+4. Al volver la red, el nodo se reconecta (o hay que volver a unirlo con `ray start`); Ray reinicia los actores con su estado (D21), y los demás reconcilian con beta al verla con una encarnación nueva (D22, D23).
+
+**Qué ve el usuario.** Los de alpha y gamma, nada raro. Los de beta, un error en la web mientras dura el corte.
+
+**Por qué.** La federación es AP, pero el plano de control de Ray no (`compromisos.md`, 1). En una federación sobre HTTP, beta seguiría atendiendo a sus usuarios durante la partición.
+
+**Prueba.** Manual, en los dispositivos reales (guion de la demo, paso 9). El reinicio con estado está probado en `tests/multinodo/test_recuperacion.py`.
+
+---
+
+## 13. Caída del nodo cabeza
+
+**Escenario.** Se apaga el dispositivo 1, que tiene el GCS.
+
+**Qué pasa.** Se pierde el plano de control: ningún actor se puede resolver por nombre ni reiniciar. **Todo el clúster deja de funcionar**, no solo `alpha.local`. El estado de cada servidor queda en su disco (D20): al volver a formar el clúster y ejecutar `bluejay.nodo` en cada dispositivo, cada servidor carga lo suyo.
+
+**Por qué no se resolvió.** Ray admite tolerancia a fallos del GCS con un Redis externo, pero eso solo mueve el punto único a otro lado. La solución de fondo es no tener plano de control central (federación por HTTP, Etapa N, opcional). En la demo, el nodo cabeza va en el equipo más estable y los fallos se provocan en los trabajadores.
+
+---
+
+## 14. Lo perdido se recupera: reconciliación
+
+**Escenario.** Ana (alpha) sigue a Beto. Alpha se desconecta y Beto elimina una publicación que alpha ya tenía. El `Delete` agota sus reintentos y va a *dead letter*.
+
+**Qué pasa.**
+1. Beta había numerado el `Delete` en su secuencia hacia alpha y lo había guardado en `enviadas` (D23).
+2. Al reconectarse, alpha reconcilia con todos sus pares: le dice a beta hasta qué número recibió todo seguido.
+3. Beta vuelve a poner en su *outbox* lo retenido después de ese número, con su número y su firma de siempre. El `Delete` llega y alpha borra la publicación.
+4. Sin reconexión de por medio, alcanza con que llegue cualquier actividad posterior de beta: alpha ve el **hueco** y pide lo que falta. Y si no llega nada más, la ronda periódica (cada 10 s) lo cubre.
+
+**Fuera de la ventana.** Beta retiene hasta 1000 actividades por destino y hasta 7 días (D30). Si lo pedido ya no está, beta informa desde qué número retiene; alpha da lo anterior por perdido, lo cuenta y lo muestra en Configuración.
+
+**Prueba.** `test_reconciliacion.py`: un `Delete` perdido se recupera al volver, un hueco se pide solo, y con una retención de 1 se recupera la última y se informan dos pérdidas.
+
+---
+
+## 15. Destino caído con detector de fallos
+
+**Escenario.** Gamma se cae. Beta sigue publicando.
+
+**Qué pasa.** El detector de beta hace *ping* a gamma cada segundo: al primer fallo la marca **sospechosa** y al tercero, **caída** (D22). Desde ahí, el entregador de beta no cuenta los intentos fallidos hacia gamma y su cola espera: nada va a *dead letter* por reintentos agotados, dure lo que dure el corte (la cola sigue acotada). Cuando gamma responde de nuevo (o con una encarnación nueva, si se reinició), el entregador se despierta en el acto y gamma reconcilia con beta.
+
+**Qué ve el usuario.** En la pantalla Configuración de beta, gamma pasa a "sospechoso" y a "caído", y vuelve a "vivo". Caro recibe todo al volver.
+
+**Números.** Con detector, la convergencia tras la reconexión quedó por debajo de 1 s para cortes de 5 a 40 s, sin pérdidas; con solo reintentos, entre 2 y 11 s y una pérdida a los 40 s (`mediciones.md`, sección 2).
+
+**Prueba.** `test_detector.py`: con gamma caída, una publicación espera con 0 intentos mucho más que todo el calendario de reintentos, y llega al volver.
+
+---
+
+## 16. Firma inválida o ausente
+
+**Escenario.** Un proceso del clúster llama al `inbox` de alpha diciendo ser beta: sin firma, o firmando con otra clave, o reutilizando una firma de beta hecha para otro destino o con otro número.
+
+**Qué pasa.** Alpha verifica la firma con la clave pública de beta (en caché, o pidiéndosela por nombre). Si no verifica, la pide de nuevo una vez (por si beta rotó su clave) y, si sigue sin verificar, rechaza la actividad con `ActividadInvalida`: no se aplica nada (D24).
+
+**Prueba.** `test_firmas.py`: sin firma, con firma de otra clave, con firma para otro destino, un `Undo(Follow)` falso que intenta cortar un seguimiento, y la rotación de la clave de beta.
+
+---
+
+## 17. Edición concurrente con eliminación, o ediciones fuera de orden
+
+**Escenario.** Beto edita una publicación y enseguida la elimina; o edita dos veces y las ediciones llegan al revés (por ejemplo, una recuperada por reconciliación).
+
+**Qué pasa.** Cada edición lleva la versión que pone el origen, y el receptor solo aplica una versión mayor que la que tiene (D25). El *tombstone* gana sobre cualquier edición: un `Update` atrasado no resucita lo eliminado. Un `Update` de algo que el receptor no tenía vale como `Create`.
+
+**Prueba.** `tests/dominio/test_edicion.py`.
+
+---
+
+## 18. Limitaciones conocidas
+
+- **El nodo cabeza es un punto único de falla** y **una partición deja sin servicio al lado aislado** (secciones 12 y 13). Son del plano de control de Ray, no de la federación.
+- **Lo que sale de la ventana de retención no vuelve** (D30): un servidor que estuvo fuera más de 7 días, o que se perdió más de 1000 actividades de un origen, recupera solo lo retenido.
+- **Las *dead letters* no se persisten:** si el entregador se reinicia, se pierde la lista (no lo que contenía, que sigue en `enviadas` para reconciliar).
 - **En modo de un solo nodo el estado vive en memoria** (D3): `bluejay.web` y la demo no persisten. Solo lo hace `bluejay.nodo` (D20).
 - **Si se rompe el disco de un dispositivo, se pierde su servidor**: no hay réplicas.
-- **Los *tombstones* y el registro de IDs procesados crecen sin límite** (secciones 3 y 4).
-- **Un único dominio de fallo físico en modo de un solo nodo.** Los tres servidores comparten la máquina (D1). En multinodo cada uno tiene su dispositivo (D19), aunque el nodo cabeza sigue siendo un punto único de falla.
-- **El autor no se entera** de que una entrega se perdió.
+- **Un bloqueo no borra en el otro servidor** lo que ya recibió (D26).
+- **El autor no se entera** de que una entrega se perdió fuera de la ventana; lo ve el administrador en Configuración del receptor.

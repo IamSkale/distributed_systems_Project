@@ -7,10 +7,21 @@ una tercera con otro ID de actividad para la misma publicación.
 """
 
 import asyncio
+from dataclasses import replace
+
+import pytest
 
 from bluejay.dominio import actividades as act
 from bluejay.dominio.modelos import Publicacion, ahora, uri_publicacion
+from bluejay.ray_app.config import config_pruebas
 from tests.federacion.ayudas import BETO, esperar_hasta, uris
+
+
+@pytest.fixture
+def config():
+    """Estas actividades se inyectan a mano en el `inbox`, sin pasar por el entregador de
+    beta: no van firmadas. La verificación de firmas se prueba en `test_firmas.py`."""
+    return replace(config_pruebas(), exigir_firmas=False)
 
 
 def test_create_duplicado_aparece_una_vez(crear_servidores):

@@ -1,10 +1,12 @@
 [project]
 name = "bluejay"
 version = "0.1.0"
-description = "Red federada de micropublicaciones (Entrega 1: versión con Ray)"
+description = "Red federada de micropublicaciones (versión distribuida con Ray)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "argon2-cffi>=23.1",
+    "cryptography>=44",
     "fastapi>=0.165.0",
     "ray>=2.40",
     "uvicorn[standard]>=0.54.0",

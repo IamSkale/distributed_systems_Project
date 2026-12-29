@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from bluejay.dominio.actividades import ActividadInvalida
 from bluejay.ray_app.excepciones import ServidorNoDisponible
 
 
@@ -35,7 +36,10 @@ def test_offline_bloquea_federacion_pero_no_lo_local(crear_servidores):
             await alpha.obtener_actor.remote("https://alpha.local/users/ana")
 
         await alpha.set_online.remote(True)
-        # Al reconectar, vuelve a aceptar federación.
-        await alpha.inbox.remote(actividad_follow, "beta.local")
+        # Al reconectar, vuelve a atender la federación: el `Follow` inyectado a mano ya no
+        # choca con el modo offline sino con la verificación de firmas (D24).
+        assert await alpha.obtener_actor.remote("https://alpha.local/users/ana") is not None
+        with pytest.raises(ActividadInvalida, match="firmada"):
+            await alpha.inbox.remote(actividad_follow, "beta.local")
 
     asyncio.run(cuerpo())

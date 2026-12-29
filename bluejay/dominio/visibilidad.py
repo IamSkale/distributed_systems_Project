@@ -4,10 +4,17 @@ Funciones puras: reciben lo que el servidor sabe (quiénes son seguidores acepta
 responden quién puede ver una publicación y a qué servidores se envía. La regla de
 privacidad se aplica en los dos extremos (docs/visibilidad.md, sección 2):
 
-- **al enviar**: `destinos` nunca incluye un servidor sin seguidores aceptados del autor;
+- **al enviar**: `destinos_de` nunca incluye un servidor que no tenga a quién mostrársela;
 - **al leer**: `puede_ver` filtra por observador.
 
-Un seguimiento `pending` no cuenta como seguidor para ningún efecto.
+Un seguimiento `pending` no cuenta como seguidor para ningún efecto. Los bloqueos (D26) los
+aplica el servidor encima de estas reglas: aquí no se conocen.
+
+| Visibilidad | Quién la ve | A qué servidores va |
+|---|---|---|
+| pública, no listada | cualquiera | los de sus seguidores aceptados |
+| solo seguidores | el autor y sus seguidores aceptados | los de sus seguidores aceptados |
+| directa | el autor y los mencionados | **solo** los de los mencionados (D27) |
 """
 
 from __future__ import annotations
@@ -15,6 +22,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from bluejay.dominio.modelos import Publicacion, Visibilidad, dominio_de
+
+ABIERTAS = frozenset({Visibilidad.PUBLICA, Visibilidad.NO_LISTADA})
 
 
 def puede_ver(
@@ -28,22 +37,36 @@ def puede_ver(
     este servidor. Cada servidor solo conoce su parte del grafo: en un receptor basta con
     saber si el observador local sigue al autor (docs/visibilidad.md, sección 4).
     """
-    if publicacion.visibilidad is Visibilidad.PUBLICA:
+    if publicacion.visibilidad in ABIERTAS:
         return True
     if observador is None:
         return False
-    return observador == publicacion.autor or observador in set(seguidores_aceptados)
+    if observador == publicacion.autor:
+        return True
+    if publicacion.visibilidad is Visibilidad.DIRECTA:
+        return observador in publicacion.menciones
+    return observador in set(seguidores_aceptados)
 
 
 def destinos(seguidores_aceptados: Iterable[str], dominio_local: str) -> set[str]:
-    """Servidores remotos a los que se envía una publicación o republicación.
-
-    Una sola entrega por servidor con al menos un seguidor aceptado, no una por seguidor
-    (*shared inbox*, D5). Vale igual para "pública" y "solo seguidores": ninguna sale hacia
-    un servidor donde el autor no tenga seguidores aceptados (docs/visibilidad.md,
-    sección 2). El receptor calcula después a qué usuarios locales le llega.
-    """
+    """Servidores remotos con al menos un seguidor aceptado: una sola entrega por
+    servidor, no una por seguidor (*shared inbox*, D5). El receptor calcula después a
+    qué usuarios locales le llega."""
     return {dominio_de(uri) for uri in seguidores_aceptados} - {dominio_local}
+
+
+def destinos_de(
+    publicacion: Publicacion, seguidores_aceptados: Iterable[str], dominio_local: str
+) -> set[str]:
+    """Servidores remotos a los que se envía una publicación (docs/visibilidad.md, 2).
+
+    Una "directa" va solo a los servidores de los mencionados (*fan-out* dirigido, D27):
+    nunca a los de los seguidores. Las demás, a los de los seguidores aceptados, y ninguna
+    sale hacia un servidor donde el autor no tenga seguidores aceptados.
+    """
+    if publicacion.visibilidad is Visibilidad.DIRECTA:
+        return {dominio_de(uri) for uri in publicacion.menciones} - {dominio_local}
+    return destinos(seguidores_aceptados, dominio_local)
 
 
 def servidor_puede_ver(
@@ -51,9 +74,8 @@ def servidor_puede_ver(
 ) -> bool:
     """¿Puede el servidor `dominio` obtener la publicación con `obtener_objeto` (D12)?
 
-    Es la misma regla que `destinos`: una "solo seguidores" solo se entrega a servidores
-    donde el autor tiene seguidores aceptados. Pedirla no abre una puerta trasera.
+    Es la misma regla que `destinos_de`: pedirla no abre una puerta trasera.
     """
-    if publicacion.visibilidad is Visibilidad.PUBLICA:
+    if publicacion.visibilidad in ABIERTAS:
         return True
-    return dominio in {dominio_de(uri) for uri in seguidores_aceptados}
+    return dominio in destinos_de(publicacion, seguidores_aceptados, "")

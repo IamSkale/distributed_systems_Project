@@ -22,8 +22,17 @@ function construirQuery(parametros = {}) {
   return entradas.length ? `?${new URLSearchParams(entradas)}` : "";
 }
 
+// Error de la API con su código HTTP: el frontend distingue 401 (hay que entrar) del resto.
+export class ErrorApi extends Error {
+  constructor(mensaje, estado) {
+    super(mensaje);
+    this.estado = estado;
+  }
+}
+
 async function peticion(metodo, ruta, cuerpo) {
-  const opciones = { method: metodo, headers: {} };
+  // La cookie de sesión (D29) viaja sola: es del mismo origen.
+  const opciones = { method: metodo, headers: {}, credentials: "same-origin" };
 
   if (cuerpo !== undefined) {
     opciones.headers["Content-Type"] = "application/json";
@@ -39,13 +48,34 @@ async function peticion(metodo, ruta, cuerpo) {
   const datos = await respuesta.json().catch(() => null);
 
   if (!respuesta.ok) {
-    throw new Error(datos?.detail || `Error ${respuesta.status} al conectar con el servidor.`);
+    throw new ErrorApi(
+      datos?.detail || `Error ${respuesta.status} al conectar con el servidor.`,
+      respuesta.status
+    );
   }
 
   return datos;
 }
 
 export const api = {
+  // --- Sesión (D29) -------------------------------------------------------------------
+
+  sesion() {
+    return peticion("GET", "/sesion");
+  },
+
+  entrar(dominio, username, clave) {
+    return peticion("POST", `/${dominio}/sesion`, { username, clave });
+  },
+
+  registrarse(dominio, { username, nombre, clave, protegida = false }) {
+    return peticion("POST", `/${dominio}/registro`, { username, nombre, clave, protegida });
+  },
+
+  salir() {
+    return peticion("DELETE", "/sesion");
+  },
+
   // --- Servidores (docs/api.md, sección "Servidores") ---------------------------
 
   servidores() {
@@ -77,21 +107,38 @@ export const api = {
     );
   },
 
-  publicacionesDePerfil(dominio, handle, vistoPor, limite) {
+  publicacionesDePerfil(dominio, handle, vistoPor, limite, antes) {
     return peticion(
       "GET",
       `/${dominio}/perfiles/${encodeURIComponent(handle)}/publicaciones` +
-        construirQuery({ visto_por: vistoPor, limite })
+        construirQuery({ visto_por: vistoPor, limite, antes })
     );
+  },
+
+  cambiarPerfil(dominio, username, cambios) {
+    return peticion("PATCH", `/${dominio}/usuarios/${username}/perfil`, cambios);
   },
 
   // --- Líneas de tiempo y publicaciones --------------------------------------------
 
-  lineaInicio(dominio, username, limite) {
+  // `antes`: el `cursor` del último elemento ya mostrado ("Cargar más", D28).
+  lineaInicio(dominio, username, limite, antes) {
     return peticion(
       "GET",
-      `/${dominio}/usuarios/${username}/inicio${construirQuery({ limite })}`
+      `/${dominio}/usuarios/${username}/inicio${construirQuery({ limite, antes })}`
     );
+  },
+
+  // `cual`: "local" (lo público de este servidor) o "federada" (lo público que conoce).
+  lineaPublica(dominio, cual, vistoPor, limite, antes) {
+    return peticion(
+      "GET",
+      `/${dominio}/lineas/${cual}${construirQuery({ visto_por: vistoPor, limite, antes })}`
+    );
+  },
+
+  editar(dominio, username, uri, texto) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/editar`, { uri, texto });
   },
 
   publicar(dominio, username, texto, visibilidad = "public") {
@@ -145,5 +192,19 @@ export const api = {
 
   siguiendo(dominio, username) {
     return peticion("GET", `/${dominio}/usuarios/${username}/siguiendo`);
+  },
+
+  // --- Bloqueos (D26) ----------------------------------------------------------------
+
+  bloquear(dominio, username, handle) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/bloquear`, { handle });
+  },
+
+  desbloquear(dominio, username, handle) {
+    return peticion("POST", `/${dominio}/usuarios/${username}/desbloquear`, { handle });
+  },
+
+  bloqueados(dominio, username) {
+    return peticion("GET", `/${dominio}/usuarios/${username}/bloqueados`);
   },
 };

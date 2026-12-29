@@ -179,3 +179,22 @@ async def test_si_el_disco_falla_no_se_confirma_ni_cambia_nada(crear_servidores,
     db.close()
     await alpha.llamar.remote("publicar", "ana", "Ahora sí")
     await esperar_inicio(alpha, "ana", ["Ahora sí"])
+
+
+@con_asyncio
+async def test_clave_y_secuencias_sobreviven_al_reinicio(crear_servidores):
+    """La clave privada y los números de secuencia viven en la base (D23, D24): tras un
+    reinicio, alpha sigue verificando las firmas de beta sin pedir nada y no ve huecos."""
+    alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
+    clave = await beta.clave_publica.remote()
+    await beta.llamar.remote("publicar", "beto", "Antes")
+    await esperar_inicio(alpha, "ana", ["Antes"])
+
+    ray.kill(beta, no_restart=False)
+    await esperar_encarnacion(beta, 2)
+    assert await beta.clave_publica.remote() == clave
+
+    await beta.llamar.remote("publicar", "beto", "Después")
+    await esperar_inicio(alpha, "ana", ["Antes", "Después"])
+    recon = (await alpha.transporte.remote())["reconciliacion"]
+    assert recon["recibidas"] == {"beta.local": 3} and recon["con_hueco"] == []

@@ -1,6 +1,8 @@
 """Guion de la demo de la Entrega 1 (plan_entrega_1.md, sección 5).
 
 `uv run python -m bluejay.demo [--pausa]`
+`uv run python -m bluejay.demo --cluster [--pausa]`: el guion de la Entrega 2 en el clúster
+real (`bluejay/demo_cluster.py`).
 
 Levanta alpha, beta y gamma como actores de Ray y recorre los diez pasos del guion,
 imprimiendo las líneas de tiempo de Ana, Beto y Caro en cada uno. La propagación entre
@@ -269,6 +271,11 @@ async def _esperar_enter() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if "--cluster" in argv:  # Entrega 2: en los dispositivos reales (`bluejay/demo_cluster.py`)
+        from bluejay.demo_cluster import main as main_cluster
+
+        return main_cluster([a for a in argv if a != "--cluster"])
     parser = argparse.ArgumentParser(description="Guion de la demo de Blue Jay (Entrega 1)")
     parser.add_argument(
         "--pausa", action="store_true", help="esperar Enter entre un paso y el siguiente"

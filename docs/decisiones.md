@@ -1,6 +1,6 @@
 # Decisiones de diseño
 
-Registro de las decisiones de Blue Jay en formato ADR (*Architecture Decision Record*): contexto, decisión, alternativas descartadas y consecuencias. Este documento cubre la **Entrega 1 (versión con Ray)** y, de la Entrega 2, las decisiones ya implementadas de la Etapa H (D20 y D21).
+Registro de las decisiones de Blue Jay en formato ADR (*Architecture Decision Record*): contexto, decisión, alternativas descartadas y consecuencias. D1 a D18 son de la **Entrega 1 (versión con Ray, un nodo)**; D19 a D31, de la **Entrega 2 (distribuida, un servidor por dispositivo)**. D32 ("me gusta" federado) quedó sin implementar: D18 sigue vigente.
 
 Cada decisión se justifica con los conceptos de las conferencias del curso:
 
@@ -13,11 +13,22 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 | Conf. 5 | Comunicación II: diseminación, gossip, membresía |
 | Conf. 6 | Tiempo, eventos y causalidad: relojes físicos y lógicos, órdenes de entrega |
 
-**Estado de todas las decisiones:** aceptadas para la Entrega 1. Las que cambien en la entrega final se marcarán como "reemplazada por DX".
+**Estado:** todas aceptadas. Las que la Entrega 2 cambió llevan al principio una nota "Reemplazada por DX" o "Ampliada por DX":
+
+| Decisión | Qué pasó en la Entrega 2 |
+|---|---|
+| D1. Un actor por servidor | Ampliada por D19: un actor por servidor **y un dispositivo por servidor** |
+| D3. Estado en memoria | Reemplazada por D20 (SQLite) en multinodo |
+| D6. Cola con reintentos y *dead letter* | Ampliada por D22 (no gasta intentos con un destino caído) y D23 (lo que va a *dead letter* se recupera) |
+| D7. Deduplicación | Ampliada por D30 (ventana de retención) |
+| D13. *Tombstones* | Ampliada por D25 (el *tombstone* gana sobre una edición) y D30 (se podan) |
+| D15. Sin autenticación | Reemplazada por D24 (firmas) y D29 (sesiones) |
 
 ---
 
 ## D1. Un actor de Ray por servidor federado
+
+> **Ampliada por D19:** en la Entrega 2 cada actor vive en su propio dispositivo, así que la independencia de fallos pasa de lógica a física.
 
 **Contexto.** El enunciado pide servidores *administrados de forma independiente*, es decir, escalabilidad administrativa: sin autoridad única ni configuración global (Conf. 1). La Entrega 1 debe construirse con Ray, que ofrece dos unidades de ejecución: *tasks* sin estado y *actors* con estado aislado en memoria propia (Conf. 2). Cada servidor tiene estado (usuarios, publicaciones, seguimientos) que debe pertenecerle solo a él.
 
@@ -104,6 +115,8 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 
 ## D6. Cola de entrega FIFO por destino, acotada, con reintentos y *dead letter*
 
+> **Ampliada por D22 y D23:** con un destino que el detector ve caído no se gastan intentos, y lo que igual termina en *dead letter* se recupera por reconciliación.
+
 **Contexto.**
 - Un *timeout* no dice si el mensaje se perdió o si el servidor cayó (Conf. 4).
 - Para no perder mensajes hay que reintentar, es decir, entregar **al menos una vez** (*at-least-once*, Conf. 4).
@@ -133,6 +146,8 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 ---
 
 ## D7. Idempotencia y deduplicación por ID de actividad
+
+> **Ampliada por D30:** el registro de IDs procesados se poda con una ventana de retención.
 
 **Contexto.** *Exactly-once* no es una propiedad de la red: se construye combinando *at-least-once* en el transporte con **idempotencia** y **deduplicación por ID** en el receptor (Conf. 4). Un identificador de actualización permite reconocer duplicados (Conf. 5).
 
@@ -238,6 +253,8 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 
 ## D13. Eliminación con `Delete` y *tombstone*
 
+> **Ampliada por D25 y D30:** el *tombstone* también gana sobre cualquier edición, y se poda pasada la ventana de retención.
+
 **Contexto.**
 - Las actividades pueden llegar desordenadas o tarde (Conf. 4).
 - Hace falta una regla para que una noticia vieja no reemplace a una más reciente. En SWIM se usa el número de **encarnación**: un rumor tardío con versión menor se descarta (Conf. 5).
@@ -276,6 +293,8 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 ---
 
 ## D15. Sin autenticación entre servidores en la Entrega 1
+
+> **Reemplazada por D24** (firmas Ed25519 entre servidores) **y D29** (inicio de sesión de los usuarios).
 
 **Contexto.** La protección no es un adorno que se agrega al final: es la base de la identidad de los servicios (Conf. 1). La falacia 4 es "la red es segura" (Conf. 1).
 
@@ -349,6 +368,30 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 
 ---
 
+## D19. Plataforma de la Entrega 2: un servidor por dispositivo en un clúster de Ray
+
+**Contexto.**
+- El requisito de la Entrega 2 es que el sistema sea distribuido y se pueda probar en varios dispositivos a la vez.
+- En la Entrega 1 los tres servidores compartían una máquina: un **único dominio de fallo** (Conf. 3, limitación de D1).
+- Ray ubica los actores donde quiere, salvo que se le pidan recursos. Un recurso propio de cada nodo permite fijar un actor a un nodo (Conf. 2: nodos, GCS y ubicación).
+
+**Decisión.**
+- Un clúster de Ray con un nodo por dispositivo. Cada dispositivo se une ofreciendo un **recurso propio** de su servidor (`bluejay_beta` para `beta.local`) y los dos actores de ese dominio (servidor y entregador) piden ese recurso.
+- Los actores son `detached` (sobreviven al proceso que los crea) y se crean con `get_if_exists` (volver a ejecutar `bluejay.nodo` recupera el mismo servidor).
+- Cada dispositivo sirve su propia web, que atiende solo a su dominio: los demás se alcanzan por federación.
+
+**Alternativas.**
+- *Federación sobre HTTP* (un proceso independiente por servidor, `plan.md`): elimina el plano de control central, pero obliga a reescribir el transporte, el descubrimiento y los reintentos. Queda como Etapa N opcional; el núcleo no cambiaría (D2).
+- *Dejar que Ray ubique los actores:* dos servidores podrían terminar en el mismo dispositivo y volvería el dominio de fallo compartido.
+
+**Consecuencias.**
+- Apagar un dispositivo apaga **solo** su servidor (Conf. 3). Se puede demostrar con un equipo real.
+- La transparencia de ubicación (Conf. 1) se mantiene: el código de federación no cambió entre uno y varios nodos; solo `levantar_servidores(..., multinodo=True)`.
+- **El nodo cabeza es un punto único de falla:** si cae, cae el GCS y con él todo el clúster. Y **una partición deja sin servicio al lado aislado**: el GCS da por muerto al nodo y su servidor deja de atender incluso a sus propios usuarios. Es el costo de usar Ray como andamiaje (Conf. 1); se analiza en `compromisos.md`.
+- Requisitos de despliegue estrictos: Linux en todos los nodos y la misma versión de Python y de Ray (`despliegue.md`).
+
+---
+
 ## D20. Persistencia: SQLite por servidor y *outbox* transaccional
 
 **Contexto.**
@@ -369,7 +412,7 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 - *Guardar cada tanto (snapshots):* más barato, pero se confirman operaciones que un *crash* borra.
 
 **Consecuencias.**
-- El costo de cada escritura crece con el tamaño del estado, además de un `fsync`. **Falta medirlo** (Etapa L).
+- El costo de cada escritura crece con el tamaño del estado, además de un `fsync`: unos 2 ms con 100 publicaciones y unos 10 ms con 1000 en la máquina de desarrollo (`mediciones.md`, sección 3). Con decenas de miles convendría pasar a tablas por entidad.
 - Al agregar un atributo a `ServidorBlueJay` hay que agregarlo a `serializacion.py`; `test_serializacion.py` falla si se olvida.
 - No se persisten las *dead letters*, los contadores de intentos ni el modo *offline*.
 - Solo se admite en modo multinodo: si los actores no son `detached`, al morir el servidor Ray destruye también a su entregador, porque nadie más lo referencia.
@@ -391,3 +434,174 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 **Consecuencias.**
 - La entrega sigue siendo *at-least-once* (Conf. 4). Si el *crash* ocurre entre entregar y confirmar, se entrega otra vez y el receptor la descarta (D7), también si el receptor se reinició, porque su registro está en disco.
 - Tras un reinicio, los intentos de cada entrega empiezan de cero.
+
+---
+
+## D22. Detector de fallos con sospecha y encarnación
+
+**Contexto.**
+- No se puede distinguir un servidor caído de uno lento o de una red cortada (falacias 1 y 2, Conf. 1).
+- Con D6, un destino caído consume sus 6 intentos en unos 31 s y lo que se le envía termina en *dead letter*, aunque vuelva un segundo después.
+- SWIM separa *sospechar* de *declarar caído* y usa un número de **encarnación** para que la noticia nueva gane sobre la vieja (Conf. 5).
+
+**Decisión.**
+- Cada servidor hace *ping* (`latido`) con *timeout* a los servidores que conoce, cada `periodo_detector` (1 s). Estados: **vivo**, **sospechoso** tras 1 fallo seguido, **caído** tras 3 (`bluejay/dominio/detector.py`).
+- La respuesta trae la **encarnación** del par, que se persiste y sube en cada reinicio (D21). Una encarnación mayor es un evento de **reinicio**.
+- El servidor avisa a su entregador: con un destino **caído**, un intento fallido no cuenta y la cola espera. Al verlo **vivo** otra vez (o reiniciado), el entregador se despierta de inmediato, sin esperar al próximo *backoff*, y el receptor pide reconciliar (D23).
+
+**Alternativas.**
+- *Solo reintentos (D6):* simple, pero pierde mensajes en cortes de más de 31 s y la convergencia depende de en qué punto del calendario cae la reconexión.
+- *Membresía por gossip (SWIM completo):* escala mejor, pero con 3 a 5 servidores el *ping* directo a todos es barato y más fácil de explicar.
+- *Usar el estado de nodos del GCS:* depende del plano de control central y no ve el modo *offline* (D14).
+
+**Consecuencias.**
+- Con un destino caído ya no hay *dead letters* por reintentos agotados, dure lo que dure el corte (`mediciones.md`, sección 2). La cola acotada (D6) sigue siendo el límite: si se llena, *load shedding*.
+- Una falsa sospecha (un servidor lento) cuesta retardo, no mensajes: el detector nunca descarta nada.
+- Cada servidor genera N−1 *pings* por período: cuadrático en el número de servidores, aceptable para una federación chica.
+- La pantalla Configuración muestra el estado de cada par.
+
+---
+
+## D23. Reconciliación con números de secuencia por destino
+
+**Contexto.**
+- Con D6, lo que va a *dead letter* no se recupera: la pérdida de un `Delete` deja contenido eliminado visible en otro servidor (`fallos.md`).
+- *Push* es rápido pero puede perder; *pull* periódico recupera lo perdido; la anti-entropía *push-pull* combina los dos (Conf. 5).
+- Un número de secuencia por emisor permite detectar huecos en un canal FIFO (Conf. 6).
+
+**Decisión.**
+- Cada origen numera lo que envía **a cada destino** (1, 2, 3…). El número se asigna en la misma transacción que guarda la entrega en el *outbox* (D20) y viaja firmado con ella (D24).
+- El receptor recuerda, por origen, el último número **consecutivo** recibido (`bluejay/dominio/reconciliacion.py`). Si llega uno más adelante hay un **hueco**, y le pide al origen `reconciliar(yo, último_consecutivo)`.
+- El origen retiene lo enviado a cada destino (tabla `enviadas`) y **lo vuelve a enviar** por el *outbox*, firmado y al actor verdadero del destino. No devuelve el contenido en la respuesta: así nadie puede pedir lo de otro servidor haciéndose pasar por él.
+- También se reconcilia al arrancar, al reconectarse (D14), cuando el detector ve a un par revivir o reiniciarse (D22) y cada 10 s: eso cubre lo último que se perdió, que no deja hueco porque no llega nada después.
+- Si lo pedido ya salió de la ventana de retención (D30), el origen informa desde qué número retiene y el receptor da lo anterior por perdido (y lo cuenta).
+- Una actividad que llega pero es inválida igual cuenta como recibida: no es un hueco y no se vuelve a pedir.
+
+**Alternativas.**
+- *Vectores de versión o árboles de Merkle por usuario:* más precisos, pero mucho más complejos que un contador por par de servidores.
+- *Reenviar todo lo retenido periódicamente:* sin números no se sabe qué falta; la deduplicación (D7) lo absorbería, pero con mucho tráfico inútil.
+
+**Consecuencias.**
+- Lo que terminaba en *dead letter* llega igual, en su lugar cronológico; un `Delete` perdido termina aplicándose (`tests/federacion/test_reconciliacion.py`).
+- Lo recuperado puede llegar **fuera de orden** respecto de lo nuevo. El núcleo ya lo tolera: deduplicación (D7), *tombstones* (D13), espera de dependencias (D12) y versiones (D25).
+- Retener lo enviado cuesta disco en el origen, acotado por D30.
+
+---
+
+## D24. Firmas Ed25519 entre servidores
+
+**Contexto.**
+- En un `inbox`, el remitente es un parámetro que declara quien llama: cualquier proceso del clúster podría hacerse pasar por otro servidor (falacia 4, la red no es segura; Conf. 1). D15 lo dejó como limitación.
+- La protección es la base de la identidad de los servicios, no un agregado (Conf. 1).
+
+**Decisión.**
+- Cada servidor tiene un par de claves **Ed25519**, generado al crearlo y guardado en su base (D20). La pública se obtiene con `clave_publica()` y se guarda en caché.
+- Cada entrega va firmada sobre su forma canónica: la actividad **más** remitente, destino y número de secuencia (`bluejay/dominio/firmas.py`). Una firma válida no sirve para otro destino ni con otro número.
+- El receptor verifica antes de procesar. Si falla con la clave en caché, la pide de nuevo una vez (rotación, `rotar_clave`). Una firma inválida es `ActividadInvalida`: va a *dead letter* sin reintentos.
+- Las respuestas a `obtener_objeto` no se firman: vienen del actor que el receptor eligió por nombre, no de quien dice ser alguien.
+
+**Alternativas.**
+- *Una clave por usuario* (HTTP Signatures de ActivityPub): más fiel al estándar, pero aquí el que entrega es el servidor, no el usuario; una clave por servidor es más simple y protege lo mismo frente a otro servidor.
+- *Confiar en el clúster:* era D15.
+
+**Consecuencias.**
+- Un servidor ya no puede inyectar actividades a nombre de otro (`tests/federacion/test_firmas.py`).
+- Costo: unas decenas de microsegundos por firma y verificación (`mediciones.md`, sección 3).
+- La primera clave de un par se aprende pidiéndosela por nombre al GCS (*trust on first use*): si el GCS estuviera comprometido, también lo estaría esto. Un servidor que filtró su clave privada puede rotarla.
+
+---
+
+## D25. Edición con versión del origen
+
+**Contexto.**
+- El enunciado pide manejar cambios remotos. Dos ediciones pueden llegar en otro orden (reconciliación, D23; otro transporte) y la hora de pared de dos máquinas no las ordena (Conf. 6).
+- Solo el autor edita su publicación: hay un **único escritor**.
+
+**Decisión.**
+- `editar` cambia el texto y sube la **versión** de la publicación, que pone el origen. Se envía `Update` con el `Note` completo a los servidores que tienen copia (los que la recibieron o la pidieron, D13).
+- El receptor aplica un `Update` solo si su versión es **mayor** que la guardada. Un *tombstone* gana sobre cualquier `Update`. Un `Update` de algo que no se tiene vale como `Create` (trae el `Note` entero).
+- Editar no cambia la visibilidad ni la audiencia: un `Update` que lo intente es inválido.
+
+**Alternativas.** *Última escritura gana por hora de pared:* depende de relojes sincronizados (Conf. 6). *Relojes vectoriales:* innecesarios con un único escritor.
+
+**Consecuencias.**
+- Las ediciones convergen sin importar el orden de llegada; la edición concurrente con una eliminación termina siempre en eliminación (`tests/dominio/test_edicion.py`).
+- Se ordena por la hora de publicación, no por la de edición: editar no "sube" una publicación en las líneas.
+
+---
+
+## D26. Bloqueos
+
+**Contexto.** El enunciado pide controles de privacidad. Un bloqueo involucra a dos servidores que no se controlan entre sí (Conf. 1: límites de la confianza).
+
+**Decisión.**
+- `bloquear` corta el seguimiento **en los dos sentidos** y oculta, en este servidor, lo del bloqueado al que bloquea y viceversa: en el inicio, en el perfil y en las republicaciones que trae el bloqueado.
+- Si el bloqueado es remoto, se envía `Block` a su servidor, que corta los seguimientos de su lado y lo oculta también. Un `Follow` del bloqueado se responde con `Reject`. `desbloquear` envía `Undo(Block)`; los seguimientos no vuelven.
+
+**Alternativas.** *Bloqueo solo local* (no avisar al otro servidor): es lo que recomienda ActivityPub (§6.9: "Servers SHOULD NOT deliver Block Activities to their `object`"), pero no corta el seguimiento del lado del bloqueado, que seguiría recibiendo lo público. Blue Jay hace lo mismo que Mastodon, que sí envía el `Block` (`comparacion.md`, 3).
+
+**Consecuencias.**
+- **Límite documentado:** lo que el servidor del bloqueado ya recibió no se puede borrar desde aquí, y que oculte lo nuevo depende de que se comporte bien. Mastodon tiene el mismo límite.
+
+---
+
+## D27. Visibilidades no listada y directa
+
+**Contexto.** El enunciado pide líneas de tiempo con visibilidad documentada. Mastodon tiene cuatro niveles.
+
+**Decisión.**
+- **No listada:** como pública (cualquiera la ve, se republica, va a los servidores de los seguidores), pero no entra en las líneas local y federada (D28).
+- **Directa:** la ven solo el autor y los **mencionados** (`@usuario@dominio` en el texto). Va **solo** a los servidores de los mencionados, nunca a los de los seguidores: *fan-out* dirigido (unicast en lugar de multicast, Conf. 1 y 4). No se republica ni se puede pedir con `obtener_objeto` desde otro servidor.
+- Las menciones se calculan al publicar y no cambian al editar.
+
+**Consecuencias.** `visibilidad.md` tiene las cuatro filas, cada una con su prueba (`tests/dominio/test_visibilidades_nuevas.py`).
+
+---
+
+## D28. Líneas local y federada, y paginación por cursor
+
+**Contexto.** Una línea que se lee mientras llegan publicaciones nuevas arriba no se puede paginar con *offset*: la página siguiente saltaría o repetiría elementos.
+
+**Decisión.**
+- **Local:** las publicaciones públicas de los usuarios de este servidor. **Federada:** las públicas que este servidor conoce, de cualquier origen (es una vista parcial, como el perfil remoto).
+- Todas las líneas se paginan con un **cursor** `(published, uri)`: la clave de orden de D9 del último elemento mostrado. "Cargar más" pide lo que va después de ese cursor.
+
+**Consecuencias.** El orden sigue siendo de presentación, no causal (D9). Un elemento que llega tarde con una hora vieja aparece en su lugar, que puede ser una página ya leída.
+
+---
+
+## D29. Identidad local: contraseña y sesión por servidor
+
+**Contexto.** En la Entrega 1 el frontend elegía el usuario: cualquiera podía actuar como cualquiera. En varios dispositivos, cada persona usa la web de su servidor desde su navegador.
+
+**Decisión.**
+- Registro con contraseña. Se guarda solo su *hash* **argon2**, que calcula la web; el núcleo lo guarda sin saber qué es y nunca lo envía a otros servidores.
+- Sesión en una *cookie* `HttpOnly` y `SameSite=Lax`, propia de cada servidor. Con sesión, las rutas que modifican exigen que el usuario de la ruta sea el de la sesión, y quién mira (`visto_por`) lo dice la sesión, no el navegador.
+- `bluejay.nodo` exige sesión; `bluejay.web` (un solo nodo, pruebas) sigue en modo abierto.
+
+**Consecuencias.** Sin HTTPS la *cookie* viaja en claro por la red local de la demo (no lleva `Secure`); con HTTPS habría que activarlo. Las sesiones viven en la memoria de la web: si se reinicia, hay que volver a entrar.
+
+---
+
+## D30. Límites de crecimiento
+
+**Contexto.**
+- Una cola o un registro sin límite es un anti-patrón: se acumula hasta agotar la memoria (Conf. 3).
+- La deduplicación necesita una **ventana**, no memoria infinita: alcanza con recordar los IDs mientras alguno pueda volver a llegar (Conf. 4).
+
+**Decisión.**
+- Las *dead letters* tienen tope (1000 por servidor; se olvidan las más viejas, pero se cuentan todas).
+- Los IDs procesados (D7), los *tombstones* (D13) y lo retenido para reconciliar (D23) se podan con **la misma ventana** (7 días), y lo retenido además se acota a 1000 actividades por destino.
+- La ventana es mucho mayor que todo lo que puede volver a entregar algo viejo (31 s de reintentos, D6; reconciliación, D23): pasado ese plazo, nada puede reaparecer y olvidarlo es seguro.
+
+**Consecuencias.** Un servidor que estuvo fuera más que la ventana, o que se perdió más de 1000 actividades de un origen, recupera solo lo retenido y el resto se informa como perdido (D23). La poda usa la hora de pared solo para medir antigüedad, no para ordenar (Conf. 6).
+
+---
+
+## D31. Medir con un solo reloj entre dispositivos
+
+**Contexto.** En la Entrega 1 el retardo se medía restando la hora de pared del origen a la del receptor, válido solo porque compartían máquina. Entre dispositivos, la resta incluiría el desfase entre sus relojes, y la hora de pared puede saltar (Conf. 6).
+
+**Decisión.** `bluejay.medir --cluster` mide desde **un solo proceso** con un reloj monotónico: marca antes de pedir la acción y cuando **observa** el efecto en el destino. Se informa también el RTT de esa observación. Se recomienda NTP en todos los nodos solo para que el orden de presentación (D9) sea razonable, no para medir.
+
+**Consecuencias.** Los tiempos son una cota superior del retardo real (incluyen una consulta de ida y vuelta), pero no dependen de ningún desfase entre relojes.

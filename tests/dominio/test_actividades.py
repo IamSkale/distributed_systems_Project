@@ -220,7 +220,7 @@ def test_create_de_una_publicacion_de_otro_autor():
 @pytest.mark.parametrize(
     "cambio",
     [
-        {"visibility": "direct"},
+        {"visibility": "secret"},
         {"published": "2026-11-20T15:00:00"},
         {"content": None},
         {"type": "Article"},

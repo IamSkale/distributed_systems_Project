@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=4";
+import { api } from "./api.js?v=5";
 
 const $ = (selector) =>
   document.querySelector(selector);
@@ -14,18 +14,32 @@ const selectUsuario = $("#select-usuario");
 const nuevoUsuarioBtn = $("#nuevo-usuario-btn");
 
 const CLAVE_SESION = "bluejay.sesion";
+const TAMANO_PAGINA = 20;
 
-// `sesion` es el reemplazo del inicio de sesión en la Entrega 1 (docs/api.md,
-// "Conceptos"): el frontend elige servidor y usuario y los manda en cada ruta.
+// Dos modos (docs/api.md, "Sesión"):
+// - "abierto" (Entrega 1, `bluejay.web`): se elige servidor y usuario con los selectores.
+// - "sesion" (Entrega 2, `bluejay.nodo`): cada persona entra con su contraseña (D29).
+let modo = "abierto";
 let sesion = { dominio: null, username: null };
 let perfilPropio = null; // Perfil (docs/api.md) del usuario de la sesión.
 let activeSection = "inicio";
 let intervaloActualizacion = null;
 let ultimoDibujo = 0; // último dibujo empezado
 let ultimoMostrado = 0; // último dibujo que llegó a la pantalla
+let explorarCual = "local"; // pestaña de Explorar: "local" o "federada"
+let perfilAbierto = null; // handle del perfil ajeno que se está mirando
+// "Cargar más" (D28): cómo pedir la página siguiente de la lista en pantalla.
+let paginacion = null; // { cargar: (antes) => Promise<items>, cursor, extra }
 
 // Pantallas que se vuelven a pedir solas. "search" no: se perdería lo que se escribió.
-const SECCIONES_ACTUALIZABLES = ["inicio", "profile", "requests", "settings"];
+const SECCIONES_ACTUALIZABLES = ["inicio", "explorar", "profile", "persona", "requests", "settings"];
+
+const VISIBILIDADES = {
+  public: null,
+  unlisted: { icono: "fa-eye-slash", titulo: "No listada" },
+  followers: { icono: "fa-lock", titulo: "Solo seguidores" },
+  direct: { icono: "fa-envelope", titulo: "Directa: solo los mencionados" },
+};
 
 const escapeHTML = (value = "") =>
   String(value).replace(/[&<>"']/g, c => ({
@@ -42,6 +56,10 @@ function handleDe(dominio, username) {
 
 function miHandle() {
   return handleDe(sesion.dominio, sesion.username);
+}
+
+function hayUsuario() {
+  return Boolean(sesion.dominio && sesion.username);
 }
 
 function inicialDe(texto = "?") {
@@ -101,7 +119,7 @@ function setHeader(title, subtitle) {
   $("#page-subtitle").textContent = subtitle;
 }
 
-// --- Sesión: elegir servidor y usuario (sin inicio de sesión, docs/api.md) ----------
+// --- Sesión ----------------------------------------------------------------------------
 
 async function cargarServidores() {
   const servidores = await api.servidores();
@@ -151,7 +169,14 @@ function leerSesionGuardada() {
   }
 }
 
-async function iniciarSesion() {
+function mostrarControlesDeModo() {
+  $("#session-bar").hidden = modo === "sesion";
+  $("#session-user").hidden = modo !== "sesion" || !hayUsuario();
+  $("#session-user-name").textContent = hayUsuario() ? miHandle() : "";
+}
+
+// Modo abierto: elegir servidor y usuario (Entrega 1).
+async function iniciarModoAbierto() {
   const servidores = await cargarServidores();
 
   if (!servidores.length) {
@@ -248,11 +273,101 @@ async function crearUsuarioNuevo() {
   }
 }
 
+// Modo con sesión (D29): pantalla de entrada o de registro en el servidor de esta web.
+function renderLogin(registrar = false) {
+  composer.hidden = true;
+  paginacion = null;
+  mostrarControlesDeModo();
+
+  setHeader(
+    "Bienvenido a Blue Jay",
+    `Entrá en ${sesion.dominio} o creá una cuenta`
+  );
+
+  view.innerHTML = `
+    <section class="card login-card">
+      <div class="tabs">
+        <button class="tab-btn ${registrar ? "" : "active"}" data-login-tab="entrar">Entrar</button>
+        <button class="tab-btn ${registrar ? "active" : ""}" data-login-tab="registrar">Crear cuenta</button>
+      </div>
+
+      <form id="login-form" autocomplete="on">
+        <input id="login-username" placeholder="usuario (sin @ ni servidor)" required autocomplete="username">
+        ${registrar ? '<input id="login-nombre" placeholder="Nombre visible" required>' : ""}
+        <input id="login-clave" type="password" placeholder="contraseña (6 o más caracteres)" required
+          autocomplete="${registrar ? "new-password" : "current-password"}">
+        ${registrar ? '<label class="checkbox"><input id="login-protegida" type="checkbox"> Cuenta protegida (apruebo a mis seguidores)</label>' : ""}
+        <button class="primary-btn" type="submit">${registrar ? "Crear cuenta" : "Entrar"}</button>
+      </form>
+
+      <p class="muted">Servidor: <strong>${escapeHTML(sesion.dominio)}</strong>.
+        Tu identidad es <em>@usuario@${escapeHTML(sesion.dominio)}</em>.</p>
+    </section>
+  `;
+
+  $("#login-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const username = $("#login-username").value.trim().toLowerCase();
+    const clave = $("#login-clave").value;
+
+    try {
+      if (registrar) {
+        await api.registrarse(sesion.dominio, {
+          username,
+          clave,
+          nombre: $("#login-nombre").value.trim(),
+          protegida: $("#login-protegida").checked,
+        });
+        notify("Cuenta creada.", "success");
+      } else {
+        await api.entrar(sesion.dominio, username, clave);
+      }
+      sesion = { dominio: sesion.dominio, username };
+      await empezarConUsuario();
+    } catch (error) {
+      notify(error.message);
+    }
+  });
+}
+
+async function iniciarModoSesion(usuario) {
+  const servidores = await cargarServidores();
+  const dominio = usuario?.dominio ?? servidores[0]?.dominio;
+  if (!dominio) throw new Error("No hay servidores disponibles.");
+
+  sesion = { dominio, username: usuario?.username ?? null };
+  mostrarControlesDeModo();
+}
+
+async function empezarConUsuario() {
+  mostrarControlesDeModo();
+  await actualizarPerfilPropio();
+  await navigate("inicio");
+  iniciarActualizacionPeriodica();
+}
+
+async function salir() {
+  if (modo !== "sesion") {
+    activeSection = "inicio";
+    await navigate("inicio");
+    notify("Elegí un servidor y un usuario arriba para seguir.", "success");
+    return;
+  }
+  await api.salir();
+  sesion = { dominio: sesion.dominio, username: null };
+  perfilPropio = null;
+  renderLogin();
+}
+
 // --- Publicaciones -------------------------------------------------------------------
+
+function iconoVisibilidad(visibilidad) {
+  const v = VISIBILIDADES[visibilidad];
+  return v ? `<i class="fas ${v.icono} visibility-icon" title="${v.titulo}"></i> ` : "";
+}
 
 function elementoATarjeta(elemento) {
   const esPropia = elemento.autor.handle === miHandle();
-  const esFollowers = elemento.visibilidad === "followers";
 
   const republico = elemento.republicacion;
   const republicoYo = republico && republico.actor.handle === miHandle();
@@ -261,8 +376,7 @@ function elementoATarjeta(elemento) {
     <article
       class="card post-card fade-in"
       data-uri="${escapeHTML(elemento.uri)}"
-      data-republicable="${elemento.republicable}"
-      data-ya-republicada="${Boolean(republicoYo)}"
+      data-contenido="${escapeHTML(elemento.contenido)}"
     >
       ${
         republico
@@ -276,7 +390,7 @@ function elementoATarjeta(elemento) {
       }
 
       <div class="card-header">
-        <div class="author">
+        <div class="author" data-abrir-perfil="${escapeHTML(elemento.autor.handle)}">
           <div class="avatar">
             ${inicialDe(elemento.autor.nombre || elemento.autor.handle.slice(1))}
           </div>
@@ -288,8 +402,9 @@ function elementoATarjeta(elemento) {
         </div>
 
         <span class="card-date">
-          ${esFollowers ? '<i class="fas fa-lock" title="Solo seguidores"></i> ' : ""}
+          ${iconoVisibilidad(elemento.visibilidad)}
           ${escapeHTML(formatearFecha(elemento.publicada))}
+          ${elemento.editada ? `<span class="edited-mark" title="Editada ${escapeHTML(formatearFecha(elemento.editada))}">(editada)</span>` : ""}
         </span>
       </div>
 
@@ -320,6 +435,11 @@ function elementoATarjeta(elemento) {
         ${
           esPropia
             ? `
+              <button class="action-btn" data-action="edit">
+                <i class="fas fa-pen"></i>
+                <span>Editar</span>
+              </button>
+
               <button class="action-btn delete-btn" data-action="delete">
                 <i class="fas fa-trash"></i>
                 <span>Eliminar</span>
@@ -332,16 +452,43 @@ function elementoATarjeta(elemento) {
   `;
 }
 
-function listaDePublicaciones(elementos, vacioMensaje) {
+function botonCargarMas(hayMas) {
+  return hayMas
+    ? '<button class="action-btn load-more" data-cargar-mas="1"><i class="fas fa-chevron-down"></i> Cargar más</button>'
+    : "";
+}
+
+// Dibuja una lista paginada (D28) y deja preparado "Cargar más": pide lo que va después
+// del cursor del último elemento, así que no salta ni repite aunque lleguen cosas nuevas.
+function listaPaginada(elementos, vacioMensaje, cargar) {
+  paginacion = {
+    cargar,
+    cursor: elementos.at(-1)?.cursor ?? null,
+    extra: 0,
+  };
+
   return `
-    <section class="posts-list">
+    <section class="posts-list" id="lista-paginada">
       ${
         elementos.length
           ? elementos.map(elementoATarjeta).join("")
           : `<p class="empty-state">${escapeHTML(vacioMensaje)}</p>`
       }
     </section>
+    <div id="cargar-mas">${botonCargarMas(elementos.length >= TAMANO_PAGINA)}</div>
   `;
+}
+
+async function cargarMas() {
+  if (!paginacion?.cursor) return;
+  const actual = paginacion;
+  const elementos = await actual.cargar(actual.cursor);
+  if (paginacion !== actual) return; // se cambió de pantalla mientras tanto
+
+  $("#lista-paginada").insertAdjacentHTML("beforeend", elementos.map(elementoATarjeta).join(""));
+  actual.cursor = elementos.at(-1)?.cursor ?? actual.cursor;
+  actual.extra += 1;
+  $("#cargar-mas").innerHTML = botonCargarMas(elementos.length >= TAMANO_PAGINA);
 }
 
 async function renderFeed() {
@@ -353,13 +500,53 @@ async function renderFeed() {
     `${sesion.dominio} · conectado como ${miHandle()}`
   );
 
-  const elementos = await api.lineaInicio(sesion.dominio, sesion.username);
+  const { dominio, username } = sesion;
+  const cargar = antes => api.lineaInicio(dominio, username, TAMANO_PAGINA, antes);
+  const elementos = await cargar();
   if (!vigente()) return;
 
-  view.innerHTML = listaDePublicaciones(
+  view.innerHTML = listaPaginada(
     elementos,
-    "Todavía no hay publicaciones. ¡Sé el primero en compartir algo!"
+    "Todavía no hay publicaciones. ¡Sé el primero en compartir algo!",
+    cargar
   );
+}
+
+// Líneas local y federada (D28).
+async function renderExplorar() {
+  const vigente = empezarDibujo();
+  composer.hidden = true;
+
+  setHeader(
+    "Explorar",
+    explorarCual === "local"
+      ? `Lo público de ${sesion.dominio}`
+      : `Lo público que ${sesion.dominio} conoce de toda la red`
+  );
+
+  const { dominio, username } = sesion;
+  const cual = explorarCual;
+  const cargar = antes => api.lineaPublica(dominio, cual, username, TAMANO_PAGINA, antes);
+  const elementos = await cargar();
+  if (!vigente()) return;
+
+  view.innerHTML = `
+    <div class="tabs">
+      <button class="tab-btn ${cual === "local" ? "active" : ""}" data-explorar="local">
+        <i class="fas fa-server"></i> Local
+      </button>
+      <button class="tab-btn ${cual === "federada" ? "active" : ""}" data-explorar="federada">
+        <i class="fas fa-globe"></i> Federada
+      </button>
+    </div>
+    ${listaPaginada(
+      elementos,
+      cual === "local"
+        ? "Nadie publicó nada público en este servidor todavía."
+        : "Este servidor todavía no conoce publicaciones públicas.",
+      cargar
+    )}
+  `;
 }
 
 async function renderProfile() {
@@ -368,10 +555,11 @@ async function renderProfile() {
 
   setHeader("Mi Perfil", "Tu espacio personal en Blue Jay");
 
-  const [perfil, elementos] = await Promise.all([
-    api.perfil(sesion.dominio, miHandle(), sesion.username),
-    api.publicacionesDePerfil(sesion.dominio, miHandle(), sesion.username)
-  ]);
+  const { dominio, username } = sesion;
+  const handle = miHandle();
+  const cargar = antes =>
+    api.publicacionesDePerfil(dominio, handle, username, TAMANO_PAGINA, antes);
+  const [perfil, elementos] = await Promise.all([api.perfil(dominio, handle, username), cargar()]);
   if (!vigente()) return;
 
   perfilPropio = perfil;
@@ -389,18 +577,41 @@ async function renderProfile() {
         ${perfil.protegida ? "Cuenta protegida" : "Cuenta pública"}
         · ${perfil.seguidores ?? 0} seguidores · ${perfil.siguiendo ?? 0} siguiendo
       </p>
+
+      <button class="action-btn" id="editar-perfil-btn">
+        <i class="fas fa-user-edit"></i> Editar perfil
+      </button>
     </section>
 
     <h2 class="section-heading">Mis publicaciones</h2>
 
-    ${listaDePublicaciones(elementos, "Aún no has publicado nada.")}
+    ${listaPaginada(elementos, "Aún no has publicado nada.", cargar)}
   `;
+
+  $("#editar-perfil-btn").addEventListener("click", () => editarPerfil(perfil));
 }
 
-// --- Buscar: no hay búsqueda por texto, se abre un perfil por handle (docs/api.md) ---
+async function editarPerfil(perfil) {
+  const nombre = prompt("Nombre visible:", perfil.nombre || "");
+  if (nombre === null) return;
+  const protegida = confirm(
+    "¿Cuenta protegida? (Aceptar: apruebo a mano a quien me sigue · Cancelar: cualquiera puede seguirme)"
+  );
+
+  try {
+    await api.cambiarPerfil(sesion.dominio, sesion.username, { nombre, protegida });
+    notify("Perfil actualizado. Los servidores que te conocen se enteran solos.", "success");
+    await actualizarPantalla();
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+// --- Personas: buscar y ver el perfil de otro ----------------------------------------
 
 async function renderSearch() {
   composer.hidden = true;
+  paginacion = null;
 
   setHeader("Buscar personas", "Escribí un handle para abrir su perfil");
 
@@ -442,33 +653,80 @@ async function renderSearch() {
   });
 }
 
-function tarjetaDePersona(perfil) {
-  const esUnoMismo = perfil.handle === miHandle();
+function botonesDePersona(perfil) {
+  if (perfil.handle === miHandle()) return "";
 
-  let boton = "";
-
-  if (!esUnoMismo) {
-    if (perfil.relacion === "accepted") {
-      boton = `<button class="follow-btn following" data-dejar-de-seguir="${escapeHTML(perfil.handle)}">Siguiendo</button>`;
-    } else if (perfil.relacion === "pending") {
-      boton = `<button class="follow-btn following" data-dejar-de-seguir="${escapeHTML(perfil.handle)}">Solicitud enviada</button>`;
-    } else {
-      boton = `<button class="follow-btn" data-seguir="${escapeHTML(perfil.handle)}">Seguir</button>`;
-    }
+  let seguir;
+  if (perfil.bloqueado || perfil.te_bloquea) {
+    seguir = "";
+  } else if (perfil.relacion === "accepted") {
+    seguir = `<button class="follow-btn following" data-dejar-de-seguir="${escapeHTML(perfil.handle)}">Siguiendo</button>`;
+  } else if (perfil.relacion === "pending") {
+    seguir = `<button class="follow-btn following" data-dejar-de-seguir="${escapeHTML(perfil.handle)}">Solicitud enviada</button>`;
+  } else {
+    seguir = `<button class="follow-btn" data-seguir="${escapeHTML(perfil.handle)}">Seguir</button>`;
   }
 
+  const bloquear = perfil.bloqueado
+    ? `<button class="block-btn" data-desbloquear="${escapeHTML(perfil.handle)}">Desbloquear</button>`
+    : `<button class="block-btn" data-bloquear="${escapeHTML(perfil.handle)}">Bloquear</button>`;
+
+  return seguir + bloquear;
+}
+
+function tarjetaDePersona(perfil) {
   return `
     <div class="person-row">
       <div class="avatar">${inicialDe(perfil.nombre || perfil.handle.slice(1))}</div>
 
-      <div class="person-info">
+      <div class="person-info" data-abrir-perfil="${escapeHTML(perfil.handle)}">
         <strong>${escapeHTML(perfil.nombre || perfil.handle)}</strong>
         <span>${escapeHTML(perfil.handle)}${perfil.local ? "" : " (remoto)"}</span>
       </div>
 
-      ${boton}
+      ${botonesDePersona(perfil)}
     </div>
   `;
+}
+
+// Perfil de otra persona, con sus publicaciones según lo que este servidor conoce.
+async function renderPersona() {
+  const vigente = empezarDibujo();
+  composer.hidden = true;
+
+  const { dominio, username } = sesion;
+  const handle = perfilAbierto;
+  const cargar = antes =>
+    api.publicacionesDePerfil(dominio, handle, username, TAMANO_PAGINA, antes);
+  const [perfil, elementos] = await Promise.all([api.perfil(dominio, handle, username), cargar()]);
+  if (!vigente()) return;
+
+  setHeader(perfil.nombre || perfil.handle, perfil.handle);
+
+  const aviso = perfil.te_bloquea
+    ? '<p class="notice">Esta persona te bloqueó: no podés ver lo que publica.</p>'
+    : perfil.bloqueado
+      ? '<p class="notice">La bloqueaste: no ves lo que publica ni ella lo tuyo.</p>'
+      : "";
+
+  view.innerHTML = `
+    <section class="card">
+      <div class="people-list">${tarjetaDePersona(perfil)}</div>
+      ${aviso}
+      ${perfil.local ? "" : '<p class="muted">Usuario de otro servidor: acá solo aparece lo que este servidor recibió.</p>'}
+    </section>
+
+    ${listaPaginada(elementos, "No hay publicaciones visibles.", cargar)}
+  `;
+}
+
+async function abrirPerfil(handle) {
+  if (handle === miHandle()) {
+    await navigate("profile");
+    return;
+  }
+  perfilAbierto = handle;
+  await navigate("persona");
 }
 
 // --- Solicitudes de seguimiento (cuentas protegidas) --------------------------------
@@ -476,6 +734,7 @@ function tarjetaDePersona(perfil) {
 async function renderRequests() {
   const vigente = empezarDibujo();
   composer.hidden = true;
+  paginacion = null;
 
   setHeader("Solicitudes", "Gestiona quién pide seguirte");
 
@@ -516,12 +775,17 @@ async function renderRequests() {
   `;
 }
 
-// --- Configuración: sesión actual y panel de servidores (D14) ----------------------
+// --- Configuración: sesión, bloqueos y estado de los servidores (D14, D22, D23) ----
 
 async function renderSettings() {
+  const vigente = empezarDibujo();
   composer.hidden = true;
+  paginacion = null;
 
-  setHeader("Configuración", "Tu sesión y el estado de los servidores");
+  setHeader("Configuración", "Tu sesión, tus bloqueos y el estado de los servidores");
+
+  const bloqueados = await api.bloqueados(sesion.dominio, sesion.username);
+  if (!vigente()) return;
 
   view.innerHTML = `
     <section class="card settings-card">
@@ -529,8 +793,25 @@ async function renderSettings() {
       <p>Conectado como <strong>${escapeHTML(miHandle())}</strong> en <strong>${escapeHTML(sesion.dominio)}</strong>.</p>
       <button class="action-btn" id="logout-button">
         <i class="fas fa-sign-out-alt"></i>
-        Cambiar de usuario
+        ${modo === "sesion" ? "Cerrar sesión" : "Cambiar de usuario"}
       </button>
+    </section>
+
+    <h2 class="section-heading">Bloqueados</h2>
+    <section class="card">
+      ${
+        bloqueados.length
+          ? `<div class="people-list">${bloqueados.map(actor => `
+              <div class="person-row">
+                <div class="avatar">${inicialDe(actor.nombre || actor.handle.slice(1))}</div>
+                <div class="person-info">
+                  <strong>${escapeHTML(actor.nombre || actor.handle)}</strong>
+                  <span>${escapeHTML(actor.handle)}</span>
+                </div>
+                <button class="block-btn" data-desbloquear="${escapeHTML(actor.handle)}">Desbloquear</button>
+              </div>`).join("")}</div>`
+          : '<p class="empty-state">No bloqueaste a nadie.</p>'
+      }
     </section>
 
     <h2 class="section-heading">Servidores</h2>
@@ -544,6 +825,32 @@ async function renderSettings() {
   await renderServersPanel();
 }
 
+function porDestino(lista) {
+  const cuentas = {};
+  for (const item of lista) cuentas[item.destino] = (cuentas[item.destino] ?? 0) + 1;
+  return Object.entries(cuentas)
+    .map(([destino, n]) => `${escapeHTML(destino)}: ${n}`)
+    .join(" · ");
+}
+
+function tablaDePares(pares) {
+  if (!pares?.length) return "";
+  return `
+    <table class="peer-table">
+      <thead><tr><th>Par</th><th>Estado</th><th>Encarnación</th><th>Fallos seguidos</th></tr></thead>
+      <tbody>
+        ${pares.map(p => `
+          <tr>
+            <td>${escapeHTML(p.dominio)}</td>
+            <td><span class="server-badge ${escapeHTML(p.estado)}">${escapeHTML(p.estado === "caido" ? "caído" : p.estado)}</span></td>
+            <td>${p.encarnacion ?? "—"}</td>
+            <td>${p.fallos}</td>
+          </tr>`).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
 async function renderServersPanel() {
   const panel = $("#servers-panel");
   if (!panel) return;
@@ -552,6 +859,7 @@ async function renderServersPanel() {
   const detalles = await Promise.all(
     servidores.map(s => api.servidor(s.dominio))
   );
+  if (!$("#servers-panel")) return;
 
   panel.innerHTML = `
     <div class="server-list">
@@ -565,19 +873,47 @@ async function renderServersPanel() {
           </div>
 
           <div class="server-stats">
-            ${d.pendientes.length} pendientes · ${d.dead_letters.length} dead letters
+            ${d.pendientes.length} pendientes · ${d.total_dead_letters ?? d.dead_letters.length} dead letters
+            · encarnación ${d.encarnacion ?? 1}
           </div>
 
           <button class="action-btn" data-toggle-conexion="${escapeHTML(d.dominio)}" data-online="${d.online}">
             ${d.online ? "Desconectar" : "Reconectar"}
           </button>
+
+          <div class="server-details">
+            ${d.pendientes.length ? `<span>Pendientes por destino: ${porDestino(d.pendientes)}</span>` : ""}
+            ${d.dead_letters.length ? `<span>Dead letters por destino: ${porDestino(d.dead_letters)}</span>` : ""}
+            ${
+              d.reconciliacion
+                ? `<span>Reconciliación: ${
+                    d.reconciliacion.con_hueco.length
+                      ? `esperando lo que falta de ${d.reconciliacion.con_hueco.map(escapeHTML).join(", ")}`
+                      : "al día"
+                  }${d.reconciliacion.perdidas ? ` · ${d.reconciliacion.perdidas} perdidas fuera de la ventana` : ""}</span>`
+                : ""
+            }
+            ${tablaDePares(d.pares)}
+          </div>
         </div>
       `).join("")}
     </div>
   `;
 }
 
+// --- Navegación ------------------------------------------------------------------------
+
 async function navigate(section) {
+  if (section === "logout") {
+    await salir();
+    return;
+  }
+
+  if (modo === "sesion" && !hayUsuario()) {
+    renderLogin();
+    return;
+  }
+
   activeSection = section;
 
   document.querySelectorAll(".nav-link").forEach(link => {
@@ -596,8 +932,14 @@ async function navigate(section) {
     if (section === "inicio") {
       await renderFeed();
 
+    } else if (section === "explorar") {
+      await renderExplorar();
+
     } else if (section === "profile") {
       await renderProfile();
+
+    } else if (section === "persona") {
+      await renderPersona();
 
     } else if (section === "search") {
       await renderSearch();
@@ -607,19 +949,15 @@ async function navigate(section) {
 
     } else if (section === "settings") {
       await renderSettings();
-
-    } else if (section === "logout") {
-      activeSection = "inicio";
-
-      document.querySelectorAll(".nav-link").forEach(link => {
-        link.classList.toggle("active", link.dataset.section === "inicio");
-      });
-
-      await renderFeed();
-      notify("Elegí un servidor y un usuario arriba para seguir.", "success");
     }
 
   } catch (error) {
+    if (error.estado === 401 && modo === "sesion") {
+      // La sesión venció (o la web se reinició): hay que volver a entrar.
+      sesion = { dominio: sesion.dominio, username: null };
+      renderLogin();
+      return;
+    }
     notify(error.message || "Ocurrió un error.");
   }
 }
@@ -643,7 +981,12 @@ form.addEventListener("submit", async event => {
     textarea.value = "";
     $("#char-count").textContent = "0/500";
 
-    notify("¡Publicación creada!", "success");
+    notify(
+      visibilidad === "direct"
+        ? "Enviada solo a las personas mencionadas."
+        : "¡Publicación creada!",
+      "success"
+    );
 
     await actualizarPantalla();
 
@@ -658,7 +1001,7 @@ textarea.addEventListener("input", () => {
     `${textarea.value.length}/500`;
 });
 
-// Selector de servidor y usuario.
+// Selector de servidor y usuario (modo abierto).
 selectDominio.addEventListener("change", () => {
   cambiarDominio().catch(error => notify(error.message));
 });
@@ -671,7 +1014,18 @@ nuevoUsuarioBtn.addEventListener("click", () => {
   crearUsuarioNuevo().catch(error => notify(error.message));
 });
 
-// Acciones de publicaciones, navegación, seguimiento y servidores.
+// Acciones con un botón de la página: cada una se resuelve y vuelve a dibujar.
+async function accion(promesa, mensaje) {
+  try {
+    await promesa;
+    if (mensaje) notify(mensaje, "success");
+    await actualizarPantalla();
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+// Acciones de publicaciones, navegación, seguimiento, bloqueos y servidores.
 document.addEventListener("click", async event => {
 
   const nav = event.target.closest(".nav-link");
@@ -682,40 +1036,52 @@ document.addEventListener("click", async event => {
     return;
   }
 
+  const tabLogin = event.target.closest("[data-login-tab]");
+  if (tabLogin) {
+    renderLogin(tabLogin.dataset.loginTab === "registrar");
+    return;
+  }
+
+  const tabExplorar = event.target.closest("[data-explorar]");
+  if (tabExplorar) {
+    explorarCual = tabExplorar.dataset.explorar;
+    navigate("explorar");
+    return;
+  }
+
+  if (event.target.closest("[data-cargar-mas]")) {
+    cargarMas().catch(error => notify(error.message));
+    return;
+  }
+
+  const perfil = event.target.closest("[data-abrir-perfil]");
+  if (perfil) {
+    abrirPerfil(perfil.dataset.abrirPerfil);
+    return;
+  }
+
   const actionButton = event.target.closest("[data-action]");
 
   if (actionButton) {
     const card = actionButton.closest("[data-uri]");
     const uri = card?.dataset.uri;
+    const { dominio, username } = sesion;
+    const tipo = actionButton.dataset.action;
 
-    try {
-      if (actionButton.dataset.action === "like") {
-        await api.darMeGusta(sesion.dominio, sesion.username, uri);
-      }
-
-      if (actionButton.dataset.action === "repost") {
-        await api.republicar(sesion.dominio, sesion.username, uri);
-        notify("Republicado.", "success");
-      }
-
-      if (actionButton.dataset.action === "deshacer-repost") {
-        await api.deshacerRepublicacion(sesion.dominio, sesion.username, uri);
-        notify("Se deshizo la republicación.", "success");
-      }
-
-      if (actionButton.dataset.action === "delete") {
-        if (!confirm("¿Eliminar esta publicación?")) return;
-
-        await api.eliminar(sesion.dominio, sesion.username, uri);
-        notify("Publicación eliminada.", "success");
-      }
-
-      await actualizarPantalla();
-
-    } catch (error) {
-      notify(error.message);
+    if (tipo === "like") {
+      await accion(api.darMeGusta(dominio, username, uri));
+    } else if (tipo === "repost") {
+      await accion(api.republicar(dominio, username, uri), "Republicado.");
+    } else if (tipo === "deshacer-repost") {
+      await accion(api.deshacerRepublicacion(dominio, username, uri), "Se deshizo la republicación.");
+    } else if (tipo === "edit") {
+      const texto = prompt("Editar publicación:", card.dataset.contenido);
+      if (texto === null || texto === card.dataset.contenido) return;
+      await accion(api.editar(dominio, username, uri, texto), "Publicación editada.");
+    } else if (tipo === "delete") {
+      if (!confirm("¿Eliminar esta publicación?")) return;
+      await accion(api.eliminar(dominio, username, uri), "Publicación eliminada.");
     }
-
     return;
   }
 
@@ -758,37 +1124,34 @@ document.addEventListener("click", async event => {
     return;
   }
 
+  const bloquear = event.target.closest("[data-bloquear]");
+  if (bloquear) {
+    const handle = bloquear.dataset.bloquear;
+    if (!confirm(`¿Bloquear a ${handle}? Se cortan los seguimientos en los dos sentidos.`)) return;
+    await accion(api.bloquear(sesion.dominio, sesion.username, handle), `Bloqueaste a ${handle}.`);
+    if (activeSection === "search") renderSearch();
+    return;
+  }
+
+  const desbloquear = event.target.closest("[data-desbloquear]");
+  if (desbloquear) {
+    const handle = desbloquear.dataset.desbloquear;
+    await accion(api.desbloquear(sesion.dominio, sesion.username, handle), `Desbloqueaste a ${handle}.`);
+    if (activeSection === "search") renderSearch();
+    return;
+  }
+
   const accept = event.target.closest("[data-accept]");
 
   if (accept) {
-    try {
-      await api.aceptar(sesion.dominio, sesion.username, accept.dataset.accept);
-
-      notify("Solicitud aceptada.", "success");
-
-      await actualizarPantalla();
-
-    } catch (error) {
-      notify(error.message);
-    }
-
+    await accion(api.aceptar(sesion.dominio, sesion.username, accept.dataset.accept), "Solicitud aceptada.");
     return;
   }
 
   const reject = event.target.closest("[data-reject]");
 
   if (reject) {
-    try {
-      await api.rechazar(sesion.dominio, sesion.username, reject.dataset.reject);
-
-      notify("Solicitud rechazada.", "success");
-
-      await actualizarPantalla();
-
-    } catch (error) {
-      notify(error.message);
-    }
-
+    await accion(api.rechazar(sesion.dominio, sesion.username, reject.dataset.reject), "Solicitud rechazada.");
     return;
   }
 
@@ -837,23 +1200,42 @@ document.addEventListener("keydown", event => {
 });
 
 // La propagación entre servidores es asíncrona de verdad con Ray (docs/api.md,
-// "Conceptos"): hay que volver a pedir la línea en vez de suponer que ya está al día.
+// "Conceptos"): hay que volver a pedir la línea en vez de suponer que ya está al día. Si
+// se pidieron más páginas con "Cargar más", no se refresca: se perdería lo cargado.
 function iniciarActualizacionPeriodica() {
   if (intervaloActualizacion) clearInterval(intervaloActualizacion);
 
   intervaloActualizacion = setInterval(() => {
-    if (!document.hidden) actualizarPantalla();
+    if (document.hidden || !hayUsuario()) return;
+    if (paginacion?.extra) return;
+    actualizarPantalla();
   }, 4000);
 }
 
-window.addEventListener("focus", actualizarPantalla);
+window.addEventListener("focus", () => {
+  if (hayUsuario() && !paginacion?.extra) actualizarPantalla();
+});
 
 // Inicialización.
 try {
-  await iniciarSesion();
-  await renderFeed();
-  iniciarActualizacionPeriodica();
-  notify("¡Bienvenido a Blue Jay!", "success");
+  const info = await api.sesion();
+  modo = info.modo;
+
+  if (modo === "sesion") {
+    await iniciarModoSesion(info.usuario);
+    if (hayUsuario()) {
+      await empezarConUsuario();
+      notify("¡Bienvenido de vuelta!", "success");
+    } else {
+      renderLogin();
+    }
+  } else {
+    mostrarControlesDeModo();
+    await iniciarModoAbierto();
+    await renderFeed();
+    iniciarActualizacionPeriodica();
+    notify("¡Bienvenido a Blue Jay!", "success");
+  }
 
 } catch (error) {
   notify(error.message || "No se pudo conectar con el servidor.");

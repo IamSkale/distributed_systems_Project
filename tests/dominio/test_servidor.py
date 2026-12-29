@@ -67,7 +67,7 @@ def test_publicacion_vacia(alpha):
 
 def test_visibilidad_desconocida(alpha):
     with pytest.raises(ValueError):
-        alpha.publicar("ana", "hola", "unlisted")
+        alpha.publicar("ana", "hola", "secret")
 
 
 # --- Seguir localmente ---

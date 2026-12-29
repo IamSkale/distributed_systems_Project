@@ -27,13 +27,19 @@ from urllib.parse import urlparse
 USERNAME_RE = re.compile(r"^[a-z0-9_]{1,30}$")
 DOMINIO_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 HANDLE_RE = re.compile(r"^@?(?P<username>[^@\s]+)@(?P<dominio>[^@\s]+)$")
+# Una mención en el texto: `@usuario@dominio` que no sea parte de otra palabra o dirección.
+MENCION_RE = re.compile(
+    r"(?<![\w@])@(?P<username>[a-z0-9_]{1,30})@(?P<dominio>[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)"
+)
 
 
 class Visibilidad(StrEnum):
-    """Niveles de visibilidad de la Entrega 1 (docs/visibilidad.md)."""
+    """Niveles de visibilidad (docs/visibilidad.md, sección 2; D27)."""
 
     PUBLICA = "public"
+    NO_LISTADA = "unlisted"  # como pública, pero fuera de las líneas local y federada
     SEGUIDORES = "followers"
+    DIRECTA = "direct"  # solo el autor y los mencionados
 
 
 class EstadoSeguimiento(StrEnum):
@@ -109,6 +115,20 @@ def uri_desde_handle(handle: str) -> str:
     return uri_actor(dominio, username)
 
 
+def extraer_menciones(texto: str) -> tuple[str, ...]:
+    """URIs de los actores mencionados como `@usuario@dominio`, sin repetir y en orden (D27).
+
+    Las menciones mal formadas se ignoran: son texto, no un error.
+    """
+    menciones: dict[str, None] = {}
+    for coincidencia in MENCION_RE.finditer(texto.lower()):
+        try:
+            menciones[uri_actor(coincidencia["dominio"], coincidencia["username"])] = None
+        except ValueError:
+            continue
+    return tuple(menciones)
+
+
 def handle_desde_uri(uri: str) -> str:
     """`https://alpha.local/users/ana` -> `@ana@alpha.local`."""
     partes = urlparse(uri)
@@ -130,6 +150,8 @@ class Usuario:
     nombre: str
     protegida: bool = False  # cuenta protegida: los seguimientos requieren aprobación
     creado: datetime = field(default_factory=ahora)
+    # Hash de la contraseña (argon2, D29). Lo calcula la web: el núcleo solo lo guarda.
+    clave_hash: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         validar_username(self.username)
@@ -187,14 +209,28 @@ class Publicacion:
     visibilidad: Visibilidad
     publicada: datetime  # hora de pared del origen: orden de presentación (D9)
     recibida: datetime = field(default_factory=ahora)  # llegada a este servidor (retardo)
+    # Actores mencionados al publicar. En una "directa" son su audiencia (D27); editar no
+    # la cambia.
+    menciones: tuple[str, ...] = ()
+    # Versión de la edición (D25): la pone el origen y solo crece. Ordena las ediciones
+    # sin comparar horas de pared de dos máquinas (Conf. 6).
+    version: int = 1
+    editada: datetime | None = None  # hora del origen de la última edición (solo se muestra)
 
     def __post_init__(self) -> None:
-        # Acepta "public"/"followers" como texto; un valor desconocido falla.
+        # Acepta "public"/"followers"/... como texto; un valor desconocido falla.
         object.__setattr__(self, "visibilidad", Visibilidad(self.visibilidad))
+        object.__setattr__(self, "menciones", tuple(self.menciones))
         _exigir_zona_horaria("publicada", self.publicada)
         _exigir_zona_horaria("recibida", self.recibida)
+        if self.editada is not None:
+            _exigir_zona_horaria("editada", self.editada)
+        if not isinstance(self.version, int) or self.version < 1:
+            raise ValueError(f"Versión inválida: {self.version!r}")
         dominio_de(self.uri)
         handle_desde_uri(self.autor)
+        for mencion in self.menciones:
+            handle_desde_uri(mencion)
 
     @property
     def dominio_origen(self) -> str:
@@ -202,7 +238,12 @@ class Publicacion:
 
     @property
     def es_republicable(self) -> bool:
-        """Solo las publicaciones públicas se pueden republicar (docs/visibilidad.md)."""
+        """Solo las públicas y las no listadas se pueden republicar (docs/visibilidad.md)."""
+        return self.visibilidad in (Visibilidad.PUBLICA, Visibilidad.NO_LISTADA)
+
+    @property
+    def es_listada(self) -> bool:
+        """¿Entra en las líneas local y federada? Solo las públicas (D27, D28)."""
         return self.visibilidad is Visibilidad.PUBLICA
 
     @property
@@ -296,6 +337,9 @@ class Entrega:
 
     destino: str  # dominio del servidor destino
     actividad: dict[str, Any] = field(hash=False)
+    # Número de la actividad en la secuencia de este origen hacia `destino` (D23). Lo pone
+    # el transporte al guardarla en el *outbox*; el núcleo lo deja en `None`.
+    seq: int | None = None
 
     def __post_init__(self) -> None:
         validar_dominio(self.destino)

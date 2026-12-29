@@ -168,7 +168,8 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"Datos de ejemplo cargados en {dominio}.")
             else:
                 print(f"{dominio} ya tenía usuarios: no se cargan datos de ejemplo.")
-        uvicorn.run(crear_app(backend, semilla=False), host=args.host, port=args.port)
+        app = crear_app(backend, semilla=False, exigir_sesion=True)  # D29
+        uvicorn.run(app, host=args.host, port=args.port)
     finally:
         # Solo desconecta este *driver*: los actores son `detached` y siguen en el clúster.
         ray.shutdown()

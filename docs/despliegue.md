@@ -140,6 +140,7 @@ La IP entre paréntesis es la del **nodo donde vive el servidor**: tiene que ser
 1. Se conecta al clúster como un *driver* más (Conf. 2).
 2. Crea el `ServidorActor` y el `EntregadorActor` de su dominio, o los recupera si ya existen. Son `detached` y piden el recurso del dominio, así que Ray solo puede ubicarlos en este dispositivo.
 3. Levanta una web que atiende **solo a ese dominio**: no hay selector de servidor. Los usuarios de otros dominios se buscan como `@usuario@otro.dominio` y llegan por federación.
+4. La web **exige iniciar sesión** (D29): cada persona crea su cuenta con contraseña desde "Crear cuenta". Los usuarios de ejemplo de `--semilla` tienen la contraseña **`bluejay`**.
 
 **Cerrar la web (Ctrl+C) no detiene el servidor**: sigue en el clúster recibiendo actividades de los demás, y al volver a ejecutar `bluejay.nodo` se recupera el mismo, con su estado.
 
@@ -149,13 +150,27 @@ La IP entre paréntesis es la del **nodo donde vive el servidor**: tiene que ser
 
 Con los tres nodos arrancados con `--semilla`:
 
-1. En un celular conectado a la misma red, abrir `http://<ip-3>:8000/`: aparece la web de `gamma.local` con Caro.
-2. En la web de **alpha** (Ana), en **Buscar**, escribir `@beto@beta.local` y apretar "Seguir". Queda **pendiente**, porque la cuenta de Beto es protegida.
-3. En la web de **beta** (Beto), en **Solicitudes**, aceptar a Ana.
+1. En un celular conectado a la misma red, abrir `http://<ip-3>:8000/`: aparece la pantalla de entrada de `gamma.local`. Entrar como `caro` con la contraseña `bluejay`.
+2. En la web de **alpha**, entrar como `ana` (`bluejay`). En **Buscar**, escribir `@beto@beta.local` y apretar "Seguir". Queda **pendiente**, porque la cuenta de Beto es protegida.
+3. En la web de **beta**, entrar como `beto` (`bluejay`) y, en **Solicitudes**, aceptar a Ana.
 4. Beto publica algo nuevo. A los pocos segundos aparece en el inicio de Ana, en alpha. Las publicaciones anteriores al seguimiento no se reenvían, igual que en Mastodon.
 5. Ana republica esa publicación. Caro (en el celular) busca `@ana@alpha.local`, la sigue y ve las próximas republicaciones de Ana.
 
 Si los cinco pasos funcionan, el clúster, la ubicación de los servidores y la federación entre dispositivos funcionan. El guion completo de la demo está en `plan_entrega_2.md` §5.
+
+En **Configuración** de cada web se ve el estado de los demás servidores según el detector de fallos (vivo, sospechoso o caído), su encarnación y si quedó algo por reconciliar (D22, D23).
+
+### Respaldo por terminal y mediciones
+
+Desde cualquier dispositivo ya unido al clúster:
+
+```bash
+uv run python -m bluejay.demo --cluster [--pausa]    # guion de la demo, con servidores propios (alpha.demo, ...)
+uv run python -m bluejay.medir --cluster             # escribe docs/mediciones_cluster.md
+uv run python -m bluejay.medir --cluster --manual    # además, el corte real guiado de un dispositivo
+```
+
+Los dos crean servidores **aparte** (`alpha.demo`, `alpha.medicion`, ...) que piden el mismo recurso que los de la demo, así que cada uno vive en el dispositivo de su nombre sin tocar los datos de la web. Guardan su base en `~/.local/share/bluejay-demo/` o `~/.local/share/bluejay-medicion/` de cada dispositivo, que se puede borrar al terminar. Los tiempos se toman con el reloj de un solo proceso (D31). Con `--manual`, el script pide apagar o desconectar el dispositivo del último nodo y volver a unirlo, y mide cuánto tarda su servidor en responder y en recibir lo que se publicó mientras tanto.
 
 ---
 
@@ -164,14 +179,14 @@ Si los cinco pasos funcionan, el clúster, la ubicación de los servidores y la 
 | Acción | Comando | Efecto |
 |---|---|---|
 | Cerrar la web de un dispositivo | Ctrl+C en `bluejay.nodo` | El servidor sigue vivo. Se vuelve a abrir con el mismo comando |
-| Sacar un trabajador del clúster | `uv run ray stop` en ese dispositivo | Su servidor se detiene, pero su estado queda en `data/<dominio>.db`. Los demás siguen funcionando, y lo que le envían se reintenta y termina en *dead letter* si no vuelve en unos 31 s (D6, `fallos.md`) |
-| Volver a unirlo | `ray start --address=...` con el mismo recurso | Ray reinicia **el mismo servidor con todo su estado** y salen sus entregas pendientes. `bluejay.nodo` vuelve a abrir la web |
+| Sacar un trabajador del clúster | `uv run ray stop` en ese dispositivo | Su servidor se detiene, pero su estado queda en `data/<dominio>.db`. Los demás siguen funcionando: a los ~3 s lo ven **caído** y lo que le envían espera sin gastar intentos (D22) |
+| Volver a unirlo | `ray start --address=...` con el mismo recurso | Ray reinicia **el mismo servidor con todo su estado**, con una encarnación nueva; los demás lo ven vivo, le entregan lo encolado y reconcilian lo que se haya perdido (D21–D23). `bluejay.nodo` vuelve a abrir la web |
 | Empezar de cero | Con Ray detenido en ese dispositivo, borrar `data/<dominio>.db`, `.db-wal` y `.db-shm` | La próxima vez arranca vacío. No borrarlos con el servidor vivo |
 | Apagar todo | `uv run ray stop` en cada dispositivo: primero los trabajadores y al final la cabeza | El estado queda en disco. Al volver a formar el clúster hay que ejecutar `bluejay.nodo` en cada dispositivo, porque un GCS nuevo no conoce a los actores |
 
-**Límites de esta etapa** (se resuelven o se justifican más adelante; ver `plan_entrega_2.md` §2.4):
+**Límites** (`fallos.md`, 12, 13 y 18; `compromisos.md`, 1):
 
-- **Un apagado largo todavía pierde entregas.** El servidor vuelve con su estado (*crash-recovery*, Conf. 3; D20, D21), pero lo que los demás le enviaron durante más de unos 40 s puede haber terminado en *dead letter*. Lo resuelve la reconciliación (Etapa I).
+- **Un apagado de más de 7 días** (o de más de 1000 actividades de un mismo origen) pierde lo que salió de la ventana de retención del origen (D30). Lo anterior se recupera por reconciliación (D23).
 - **El nodo cabeza es un punto único de falla.** Si se cae el dispositivo 1, se pierde el GCS y deja de funcionar **todo** el clúster, no solo `alpha.local`. Un clúster de Ray tiene un plano de control central (Conf. 2). Por eso en la demo los fallos se provocan en los trabajadores.
 - **Una partición deja sin servicio al lado aislado.** Si un trabajador pierde la red, el GCS lo da por muerto y su servidor también deja de atender a sus propios usuarios. En una federación real, sobre HTTP, cada servidor seguiría atendiendo a los suyos durante la partición. Es el compromiso entre consistencia y disponibilidad de CAP (Conf. 1), que se analiza en `compromisos.md`.
 
@@ -189,3 +204,6 @@ Si los cinco pasos funcionan, el clúster, la ubicación de los servidores y la 
 | El celular no abre la web | La web escucha solo en `127.0.0.1`, el puerto 8000 está bloqueado, o el celular está en otra red | Arrancar `bluejay.nodo` sin `--host` (o con `--host 0.0.0.0`); abrir el 8000; usar la URL que imprime `bluejay.nodo` |
 | `bluejay.nodo --semilla` termina con `No hay datos de ejemplo para 'delta.local'` | Solo hay datos de ejemplo para `alpha.local`, `beta.local` y `gamma.local` | Arrancar sin `--semilla` y crear los usuarios desde la web con "Nuevo usuario" |
 | Un usuario remoto aparece sin nombre, solo con su *handle* | Su servidor no respondió a tiempo cuando se pidió el perfil (2 s, D17) | Se resuelve solo en la próxima actualización de la página |
+| La web pide entrar todo el tiempo, o "Usuario o contraseña incorrectos" con un usuario de ejemplo | Las sesiones viven en la memoria de la web: se pierden al reiniciar `bluejay.nodo`. Los usuarios creados antes de la Entrega 2 no tienen contraseña | Volver a entrar. Los de `--semilla` usan `bluejay`; un servidor viejo sin contraseñas se puede empezar de cero (sección 6) |
+| En Configuración, un par figura "caído" aunque su dispositivo anda | El detector no recibe respuesta a tiempo: red lenta o partición (D22) | Comprobar la red; si la web de ese dispositivo tampoco responde, es una partición (`fallos.md`, 12) |
+| `ActividadInvalida: Firma inválida` en las *dead letters* | Un servidor rotó su clave y la entrega salió con la vieja, o alguien intentó suplantarlo (D24) | Si fue una rotación, la reconciliación la reenvía con la firma nueva |

@@ -19,9 +19,9 @@ insertar una republicación sin su original (D12).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from bluejay.dominio.modelos import Publicacion, Republicacion
 
@@ -48,8 +48,45 @@ class ElementoLinea:
         return self.publicacion.autor
 
 
-def ordenar(elementos: Iterable[ElementoLinea], limite: int | None = None) -> list[ElementoLinea]:
-    """De la más reciente a la más antigua (D9)."""
+Cursor = tuple[datetime, str]
+
+
+def cursor_de(elemento: ElementoLinea) -> str:
+    """Cursor opaco de un elemento: su clave de orden como texto (D28).
+
+    "Cargar más" pide lo que va **después** del último elemento mostrado. A diferencia de
+    un *offset*, no salta ni repite elementos si mientras tanto llegan publicaciones nuevas
+    arriba de la línea, que en un sistema federado llegan todo el tiempo.
+    """
+    fecha, uri = elemento.clave_orden
+    return f"{fecha.astimezone(UTC).isoformat()}|{uri}"
+
+
+def parsear_cursor(cursor: str) -> Cursor:
+    """Inversa de `cursor_de`. Un cursor mal formado es un `ValueError` (400 en la web)."""
+    fecha, separador, uri = cursor.partition("|")
+    if not separador or not uri:
+        raise ValueError(f"Cursor inválido: {cursor!r}")
+    try:
+        momento = datetime.fromisoformat(fecha)
+    except ValueError:
+        raise ValueError(f"Cursor inválido: {cursor!r}") from None
+    if momento.tzinfo is None:
+        raise ValueError(f"Cursor inválido: {cursor!r}")
+    return (momento, uri)
+
+
+def ordenar(
+    elementos: Iterable[ElementoLinea],
+    limite: int | None = None,
+    antes: str | Cursor | None = None,
+) -> list[ElementoLinea]:
+    """De la más reciente a la más antigua (D9). Con `antes`, solo los que van después de
+    ese cursor (D28): la página siguiente."""
+    if isinstance(antes, str):
+        antes = parsear_cursor(antes)
+    if antes is not None:
+        elementos = (e for e in elementos if e.clave_orden < antes)
     ordenados = sorted(elementos, key=lambda e: e.clave_orden, reverse=True)
     return ordenados if limite is None else ordenados[: max(limite, 0)]
 
@@ -144,13 +181,22 @@ class LineaInicio:
             del self._entradas[uri_publicacion]
 
     def elementos(
-        self, publicaciones: Mapping[str, Publicacion], limite: int | None = None
+        self,
+        publicaciones: Mapping[str, Publicacion],
+        limite: int | None = None,
+        antes: str | Cursor | None = None,
+        mostrar: Callable[[ElementoLinea], bool] | None = None,
     ) -> list[ElementoLinea]:
-        """Elementos visibles, ordenados (D9). Cada publicación, con su primer motivo (D10)."""
+        """Elementos visibles, ordenados (D9). Cada publicación, con su primer motivo (D10).
+
+        `mostrar` filtra al leer (p. ej., los bloqueos de D26, que pueden ser posteriores a
+        la llegada de la publicación)."""
         visibles = []
         for uri, motivos in self._entradas.items():
             publicacion = publicaciones.get(uri)
             if publicacion is None:  # eliminada o todavía no guardada
                 continue
-            visibles.append(ElementoLinea(publicacion, motivos[0].republicacion))
-        return ordenar(visibles, limite)
+            elemento = ElementoLinea(publicacion, motivos[0].republicacion)
+            if mostrar is None or mostrar(elemento):
+                visibles.append(elemento)
+        return ordenar(visibles, limite, antes)

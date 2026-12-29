@@ -22,15 +22,18 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
 - Con `bluejay.web` el estado está **en memoria**: al reiniciar se pierde y se vuelve a cargar la semilla. Con `bluejay.nodo` se guarda en disco (D20).
 - Si el servidor no puede guardar un cambio (p. ej., disco lleno), responde **503** y el cambio no se aplica.
 - El frontend llama a la API del **mismo origen** que sirvió la página. CORS está abierto: también puede servirse desde otro servidor de desarrollo (p. ej., Live Server) indicando la API con `?api=http://127.0.0.1:8000`.
-- **Un servidor por dispositivo** (Entrega 2): `uv run python -m bluejay.nodo --dominio beta.local` sirve la misma API, pero `/api/servidores` devuelve solo su dominio y las rutas de otros dominios responden `404`. Arranca sin datos de ejemplo, salvo con `--semilla` (solo los de su dominio). Ver `despliegue.md`.
+- **Un servidor por dispositivo** (Entrega 2): `uv run python -m bluejay.nodo --dominio beta.local` sirve la misma API, pero `/api/servidores` devuelve solo su dominio y las rutas de otros dominios responden `404`. Arranca sin datos de ejemplo, salvo con `--semilla` (solo los de su dominio). **Exige iniciar sesión** (ver "Sesión"). Ver `despliegue.md`.
+- Los usuarios de ejemplo tienen la contraseña `bluejay` (también en modo abierto, para poder probar el inicio de sesión).
 
 ## Conceptos
 
-- **Sin inicio de sesión** en la Entrega 1. El frontend elige **servidor** (`dominio`) y **usuario** (`username`) y los pone en la ruta. Las lecturas reciben `?visto_por=<username>` para aplicar la visibilidad (`visibilidad.md`).
+- **Dos modos** (D29), que se consultan con `GET /api/sesion`:
+  - **Abierto** (`bluejay.web`, Entrega 1): sin inicio de sesión. El frontend elige **servidor** (`dominio`) y **usuario** (`username`) y los pone en la ruta. Las lecturas reciben `?visto_por=<username>` para aplicar la visibilidad (`visibilidad.md`).
+  - **Con sesión** (`bluejay.nodo`, Entrega 2): cada persona entra con su contraseña. Las rutas `…/usuarios/{username}/…` que modifican o son personales (inicio, solicitudes, bloqueados) responden `401` sin sesión y `403` si `username` no es el de la sesión. `visto_por` se ignora: quién mira lo dice la sesión.
 - **Identificadores:** los usuarios se identifican con su *handle* `@usuario@servidor`, que también vale sin la `@` inicial o como URI (`https://alpha.local/users/ana`). Las publicaciones, con su URI (`https://beta.local/posts/<uuid>`); como contiene `/`, va siempre **en el cuerpo**, no en la ruta.
 - **Fechas:** texto ISO 8601 en UTC (`2026-11-23T21:51:05.894575Z`). El frontend las formatea ("Hace 2 h").
 - **Consistencia eventual:** una acción en un servidor llega a los demás después. Con `BackendLocal` es casi inmediata; con Ray hay retardo real, así que **el frontend debe volver a pedir las líneas** (al enfocar la pestaña o cada pocos segundos) en vez de suponer que ya están al día.
-- **Errores:** `{"detail": "mensaje"}` con `404` (no existe o no se puede ver), `400` (operación no permitida: texto vacío o de más de 500 caracteres, republicar algo "solo seguidores", usuario repetido…) o `422` (cuerpo mal formado).
+- **Errores:** `{"detail": "mensaje"}` con `404` (no existe o no se puede ver), `400` (operación no permitida: texto vacío o de más de 500 caracteres, republicar algo "solo seguidores", una "directa" sin menciones, seguir a alguien con un bloqueo de por medio, un cursor mal formado, usuario repetido…), `401`/`403` (sesión, D29), `503` (el servidor no pudo guardar, D20) o `422` (cuerpo mal formado).
 
 ## Formatos
 
@@ -57,13 +60,20 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
     "actor": { "uri": "…", "handle": "@ana@alpha.local", "nombre": "Ana" },
     "publicada": "2026-11-23T21:51:05.895107Z"
   },
-  "likes": { "cantidad": 3, "le_gusta": false }
+  "likes": { "cantidad": 3, "le_gusta": false },
+  "editada": null,
+  "version": 1,
+  "menciones": [],
+  "cursor": "2026-11-23T21:51:05.895107+00:00|https://alpha.local/activities/0fdb…"
 }
 ```
 
 - `republicacion` es `null` si el elemento es la publicación misma. Si no, mostrar "🔁 Ana republicó" arriba de la publicación.
 - La lista ya viene **ordenada** (más reciente primero) y **sin duplicados**: una publicación aparece una sola vez aunque la hayan republicado varios (D10).
-- `visibilidad`: `"public"` o `"followers"` (mostrar un candado). Si `republicable` es `false`, deshabilitar el botón de republicar.
+- `visibilidad`: `"public"`, `"unlisted"`, `"followers"` (candado) o `"direct"` (sobre). Si `republicable` es `false`, deshabilitar el botón de republicar.
+- `editada`: fecha de la última edición, o `null`. `version` sube con cada edición (D25).
+- `menciones`: handles mencionados al publicar; en una `"direct"` son su audiencia (D27).
+- `cursor`: para pedir la página siguiente con `?antes=<cursor del último elemento>` (D28).
 - Para saber si el usuario actual puede eliminar: `autor.handle == "@<username>@<dominio>"`.
 - `likes.cantidad` es el conteo **de este servidor** (no se federa, D18): dos servidores pueden mostrar números distintos para la misma publicación. `likes.le_gusta` es si `visto_por` ya le dio "me gusta".
 
@@ -78,28 +88,45 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
 ```
 
 - `relacion`: cómo se relaciona `visto_por` con este usuario: `"accepted"` (lo sigue), `"pending"` (solicitud enviada) o `null`. Sirve para el botón Seguir / Solicitud enviada / Dejar de seguir.
+- `bloqueado`: `visto_por` bloqueó a este usuario. `te_bloquea`: este usuario bloqueó a `visto_por` (D26).
 - `seguidores` y `siguiendo` son `null` para usuarios remotos: cada servidor solo conoce su parte del grafo.
 
 ## Rutas
+
+### Sesión (D29)
+
+| Método | Ruta | Cuerpo | Respuesta |
+|---|---|---|---|
+| GET | `/api/sesion` | — | `{"modo": "abierto" \| "sesion", "usuario": {"dominio", "username"} \| null}` |
+| POST | `/api/{dominio}/registro` | `{"username", "nombre", "clave", "protegida": false}` | `201` + Perfil, y abre la sesión |
+| POST | `/api/{dominio}/sesion` | `{"username", "clave"}` | `{"dominio", "username"}` y la *cookie*; `401` si no coinciden |
+| DELETE | `/api/sesion` | — | `{"ok": true}` |
+
+La sesión es una *cookie* `bluejay_sesion`, `HttpOnly` y `SameSite=Lax`, propia de la web de cada servidor. La contraseña necesita al menos 6 caracteres; se guarda solo su *hash* argon2.
 
 ### Servidores
 
 | Método | Ruta | Cuerpo | Respuesta |
 |---|---|---|---|
 | GET | `/api/servidores` | — | `[{"dominio", "online"}]` |
-| GET | `/api/servidores/{dominio}` | — | `{"dominio", "online", "estado": {...contadores}, "pendientes": [{"destino","tipo","id"}], "dead_letters": [{"destino","tipo","id","motivo"}]}` |
+| GET | `/api/servidores/{dominio}` | — | `{"dominio", "online", "estado": {...contadores}, "pendientes": [{"destino","tipo","id","intentos","seq"}], "dead_letters": [{"destino","tipo","id","motivo"}], "total_dead_letters", "encarnacion", "pares": [{"dominio","estado","encarnacion","fallos","ultimo_contacto"}], "reconciliacion": {"enviadas", "recibidas", "con_hueco", "perdidas"}}` |
 | PUT | `/api/servidores/{dominio}/conexion` | `{"online": false}` | `{"dominio", "online"}` |
 
-`conexion` simula la desconexión de un servidor (D14). Sus usuarios siguen pudiendo publicar y leer, pero no recibe ni envía actividades; las entregas quedan en `pendientes` y salen al reconectar. Es el paso 9 de la demo.
+- `pares`: lo que el detector de fallos sabe de cada servidor conocido: `"vivo"`, `"sospechoso"` o `"caido"`, y su encarnación (D22).
+- `reconciliacion`: último número enviado a cada destino y recibido de cada origen, orígenes con un hueco pendiente y actividades dadas por perdidas (D23). Con `BackendLocal` (sin Ray) es `null` y `pares` está vacío.
+- `dead_letters` guarda las últimas 1000; `total_dead_letters` las cuenta todas (D30).
+
+`conexion` simula la desconexión de un servidor (D14). Con sesión, solo un usuario de ese servidor puede cambiarla. Sus usuarios siguen pudiendo publicar y leer, pero no recibe ni envía actividades; las entregas quedan en `pendientes` y salen al reconectar. Es el paso 9 de la demo.
 
 ### Usuarios y perfiles
 
 | Método | Ruta | Cuerpo | Respuesta |
 |---|---|---|---|
 | GET | `/api/{dominio}/usuarios?visto_por=` | — | `[Perfil]` de los usuarios de ese servidor |
-| POST | `/api/{dominio}/usuarios` | `{"username", "nombre", "protegida": false}` | `201` + Perfil |
+| POST | `/api/{dominio}/usuarios` | `{"username", "nombre", "protegida": false}` | `201` + Perfil. Solo en modo abierto (con sesión, `403`: usar `/registro`) |
 | GET | `/api/{dominio}/perfiles/{handle}?visto_por=` | — | Perfil (local o remoto) |
-| GET | `/api/{dominio}/perfiles/{handle}/publicaciones?visto_por=&limite=20` | — | `[Elemento]` |
+| PATCH | `/api/{dominio}/usuarios/{username}/perfil` | `{"nombre"?, "protegida"?}` | Perfil. Envía `Update(Person)` a los servidores que lo conocen |
+| GET | `/api/{dominio}/perfiles/{handle}/publicaciones?visto_por=&limite=20&antes=` | — | `[Elemento]`. Vacía si hay un bloqueo de por medio |
 
 El perfil de un usuario **remoto** muestra solo lo que ese servidor conoce: puede estar incompleto (`visibilidad.md`, sección 4).
 
@@ -107,8 +134,11 @@ El perfil de un usuario **remoto** muestra solo lo que ese servidor conoce: pued
 
 | Método | Ruta | Cuerpo | Respuesta |
 |---|---|---|---|
-| GET | `/api/{dominio}/usuarios/{username}/inicio?limite=20` | — | `[Elemento]` |
-| POST | `/api/{dominio}/usuarios/{username}/publicaciones` | `{"texto", "visibilidad": "public" \| "followers"}` | `201` + Elemento |
+| GET | `/api/{dominio}/usuarios/{username}/inicio?limite=20&antes=` | — | `[Elemento]` |
+| GET | `/api/{dominio}/lineas/local?visto_por=&limite=20&antes=` | — | `[Elemento]`: lo público de este servidor (D28) |
+| GET | `/api/{dominio}/lineas/federada?visto_por=&limite=20&antes=` | — | `[Elemento]`: lo público que este servidor conoce (D28) |
+| POST | `/api/{dominio}/usuarios/{username}/publicaciones` | `{"texto", "visibilidad": "public" \| "unlisted" \| "followers" \| "direct"}` | `201` + Elemento. Una `"direct"` tiene que mencionar a alguien (`@usuario@dominio`) |
+| POST | `/api/{dominio}/usuarios/{username}/editar` | `{"uri", "texto"}` | Elemento con la versión nueva (D25). Solo el autor |
 | POST | `/api/{dominio}/usuarios/{username}/eliminar` | `{"uri"}` | `{"ok": true}` |
 | POST | `/api/{dominio}/usuarios/{username}/republicar` | `{"uri"}` | `{"uri", "actor", "publicada"}` |
 | POST | `/api/{dominio}/usuarios/{username}/deshacer-republicacion` | `{"uri"}` (de la publicación original) | `{"ok": true}` |
@@ -125,32 +155,18 @@ El perfil de un usuario **remoto** muestra solo lo que ese servidor conoce: pued
 | POST | `/api/{dominio}/usuarios/{username}/rechazar` | `{"handle"}` del solicitante | `{"ok": true}` |
 | GET | `/api/{dominio}/usuarios/{username}/seguidores` | — | `[Actor]` |
 | GET | `/api/{dominio}/usuarios/{username}/siguiendo` | — | `[Actor]` |
+| POST | `/api/{dominio}/usuarios/{username}/bloquear` | `{"handle"}` | `{"ok": true}` (D26) |
+| POST | `/api/{dominio}/usuarios/{username}/desbloquear` | `{"handle"}` | `{"ok": true}` |
+| GET | `/api/{dominio}/usuarios/{username}/bloqueados` | — | `[Actor]` |
 
 Seguir a alguien **remoto** siempre empieza en `"pending"`: pasa a `"accepted"` cuando llega el `Accept` de su servidor (inmediato si la cuenta no es protegida). Ver la relación actualizada con `GET /perfiles/{handle}?visto_por=`.
 
-## De `static/api.js` a estas rutas
+## Frontend
 
-**Hecho.** `static/api.js` ya llama a estas rutas (sin datos de prueba) y `static/script.js`
-agrega el selector de servidor/usuario, el candado de "solo seguidores", el panel de
-servidores con conectar/desconectar, "Buscar" por handle y "Solicitudes" con aceptar/rechazar.
-Lo de abajo queda como referencia de la correspondencia entre la maqueta original y la API.
+`static/api.js` llama a estas rutas y `static/script.js` arma la interfaz:
 
-Esta es la correspondencia de cada función de la maqueta original:
-
-| Función actual | Ruta | Notas |
-|---|---|---|
-| `usuario_actual()` | `GET /api/{dominio}/perfiles/{handle}` | Pasa a ser un **selector** de servidor y usuario (con `GET /api/servidores` y `GET /api/{dominio}/usuarios`). |
-| `linea_inicio()` | `GET …/usuarios/{username}/inicio` | Mostrar `republicacion` y el candado de `followers`. |
-| `linea_perfil(usuarioId)` | `GET …/perfiles/{handle}/publicaciones?visto_por=` | El id pasa a ser el handle. |
-| `publicar(contenido)` | `POST …/usuarios/{username}/publicaciones` | Añadir el selector de visibilidad. |
-| `republicar(id)` | `POST …/republicar` o `…/deshacer-republicacion` | Alternar según el usuario ya la haya republicado. |
-| `eliminar(id)` | `POST …/eliminar` | Solo en publicaciones propias. |
-| `seguir(usuarioId)` | `POST …/seguir` y `…/dejar-de-seguir` | Usar `relacion` del perfil para el texto del botón. |
-| `solicitudes_pendientes()` | `GET …/solicitudes` | |
-| `aceptar(solicitudId)` | `POST …/aceptar` | Añadir **rechazar** (`POST …/rechazar`). |
-| `buscar(termino)` | — | **No hay búsqueda.** Alternativa: un campo para escribir un handle (`@beto@beta.local`) y abrir su perfil. |
-| `dar_me_gusta(id)` | `POST …/me-gusta` | Alterna; conteo **local, no federado** (D18). |
-| `actualizar_perfil(datos)` | — | **Fuera de la Entrega 1**: ocultar. |
-| comentarios | — | **Fuera de la Entrega 1** (`plan_entrega_1.md`, sección 1): ocultar. |
-
-**Para la demo** conviene un panel con los tres servidores y un interruptor de conexión por servidor (`PUT /api/servidores/{dominio}/conexion`), mostrando sus `pendientes`. Así se ve cómo converge el sistema tras una desconexión.
+- **Sesión:** en modo abierto, selector de servidor y usuario; con sesión, pantalla de entrada y registro, y "Salir" cierra la sesión.
+- **Inicio**, **Explorar** (pestañas local y federada) y **perfiles**, todas con "Cargar más" (cursor, D28). Mientras se cargaron páginas de más, la actualización automática se detiene para no perderlas.
+- **Publicaciones:** selector de las cuatro visibilidades, iconos de cada una, "(editada)", y Editar y Eliminar en las propias.
+- **Personas:** "Buscar" por handle abre el perfil con sus publicaciones visibles y los botones Seguir y Bloquear.
+- **Configuración:** sesión, bloqueados (con Desbloquear) y, por servidor, pendientes y *dead letters* por destino, encarnación, estado de cada par según el detector y estado de la reconciliación.

@@ -1,6 +1,8 @@
-"""Mediciones de la Entrega 1: retardo de propagación y convergencia tras una desconexión.
+"""Mediciones: retardo de propagación, convergencia tras una desconexión y costos.
 
 `uv run python -m bluejay.medir [--secuencial N] [--rafaga N] [--offline X ...] [--salida F]`
+`uv run python -m bluejay.medir --cluster ...`: entre los dispositivos del clúster real
+(`bluejay/medir_cluster.py`, D31).
 
 Escenarios (plan_entrega_1.md, Etapa F, tarea 2):
 
@@ -12,7 +14,11 @@ Escenarios (plan_entrega_1.md, Etapa F, tarea 2):
    Beto publica K veces. Se mide cuánto tarda gamma en tener todo después de reconectarse
    y cuántas publicaciones se pierden (*dead letter*), y se compara con lo que predice el
    calendario de reintentos de D6. Alpha sigue conectado: también se mide, para ver que la
-   desconexión de gamma no lo afecta.
+   desconexión de gamma no lo afecta. Se corre dos veces por cada X: **solo reintentos**
+   (la Entrega 1, sin detector ni reconciliación) y **con detector y reconciliación**
+   (D22, D23, la configuración por defecto de la Entrega 2).
+3. **Costos** (`bluejay/medir_costos.py`, sin Ray): guardar el estado (D20), firmar y
+   verificar (D24) y *fan-out* con *shared inbox* (D5).
 
 **Cómo se mide el retardo.** `recibida − publicada` de la copia que guarda el receptor:
 `publicada` es la hora de pared de beta al publicar y `recibida` la del receptor al
@@ -46,6 +52,14 @@ import ray
 from ray.actor import ActorHandle
 
 from bluejay.dominio.modelos import ahora
+from bluejay.medir_costos import (
+    CostoFanOut,
+    CostoFirmas,
+    CostoPersistencia,
+    costo_fan_out,
+    costo_firmas,
+    costo_persistencia,
+)
 from bluejay.ray_app.config import ConfigRay
 from bluejay.ray_app.servidor_actor import levantar_servidores
 
@@ -54,6 +68,18 @@ DOMINIOS = (ALPHA, BETA, GAMMA)
 BETO = "https://beta.local/users/beto"
 
 OFFLINE_POR_DEFECTO = (2.0, 5.0, 10.0, 20.0, 40.0)
+
+# Las dos configuraciones del escenario de desconexión.
+SOLO_REINTENTOS = "solo reintentos (D6)"
+CON_DETECTOR = "detector + reconciliación (D22, D23)"
+
+
+def config_entrega_1() -> ConfigRay:
+    """Los valores de la demo, sin lo que agregó la Etapa I: solo reintentos (D6)."""
+    return ConfigRay(periodo_detector=None, reconciliar=False)
+
+
+CONFIGS = {SOLO_REINTENTOS: config_entrega_1, CON_DETECTOR: ConfigRay}
 
 
 # --- Resultados ---------------------------------------------------------------------
@@ -98,6 +124,13 @@ class ResultadoPropagacion:
 
 
 @dataclass(frozen=True)
+class Costos:
+    persistencia: list[CostoPersistencia]
+    firmas: CostoFirmas
+    fan_out: list[CostoFanOut]
+
+
+@dataclass(frozen=True)
 class ResultadoDesconexion:
     offline: float  # segundos que gamma estuvo desconectado
     publicadas: int
@@ -107,6 +140,7 @@ class ResultadoDesconexion:
     esperada: float | None
     perdidas_esperadas: int
     alpha: Resumen  # retardo hacia alpha mientras gamma estaba caído
+    modo: str = SOLO_REINTENTOS
 
 
 # --- Predicción a partir de D6 --------------------------------------------------------
@@ -232,7 +266,11 @@ async def medir_propagacion(
 
 
 async def medir_desconexion(
-    servidores: dict[str, ActorHandle], offline: float, k: int, config: ConfigRay
+    servidores: dict[str, ActorHandle],
+    offline: float,
+    k: int,
+    config: ConfigRay,
+    modo: str = SOLO_REINTENTOS,
 ) -> ResultadoDesconexion:
     alpha, beta, gamma = servidores[ALPHA], servidores[BETA], servidores[GAMMA]
 
@@ -253,13 +291,28 @@ async def medir_desconexion(
     # Peor caso: la última actividad agota su propio calendario de reintentos.
     calendario = sum(config.backoff(i) for i in range(1, config.maximo_intentos))
     await _esperar(cola_vacia, offline + calendario * k + 10.0, "que se vacíe la cola de beta")
+    if config.reconciliar:
+        # Lo que fue a dead letter puede llegar después, por reconciliación (D23).
+        async def llego_todo() -> bool:
+            linea = await gamma.llamar.remote("linea_inicio", "caro", k + 10)
+            return set(uris) <= {e.publicacion.uri for e in linea}
+
+        try:
+            await _esperar(llego_todo, 15.0, "la reconciliación")
+        except TimeoutError:
+            pass  # se informa lo que llegó
 
     llegadas = await gamma.llamar.remote("linea_inicio", "caro", k + 10)
     recibidas = [e.publicacion.recibida for e in llegadas if e.publicacion.uri in set(uris)]
     convergencia = (max(recibidas) - reconexion).total_seconds() if recibidas else None
-    dead_letters = len((await beta.transporte.remote())["dead_letters"])
+    dead_letters = (await beta.transporte.remote())["total_dead_letters"]
     retardos_alpha = await _retardos(alpha, "ana", set(uris), k + 10)
-    esperada, perdidas_esperadas = convergencia_esperada(offline, config, k)
+    if config.periodo_detector is None:
+        esperada, perdidas_esperadas = convergencia_esperada(offline, config, k)
+    else:
+        # Con el detector, el destino caído no gasta intentos y el próximo *ping* que
+        # responde lo despierta: se espera, como mucho, un período del detector (D22).
+        esperada, perdidas_esperadas = config.periodo_detector, 0
 
     return ResultadoDesconexion(
         offline=offline,
@@ -270,6 +323,7 @@ async def medir_desconexion(
         esperada=esperada,
         perdidas_esperadas=perdidas_esperadas,
         alpha=Resumen.de(list(retardos_alpha.values())),
+        modo=modo,
     )
 
 
@@ -292,6 +346,19 @@ def _entorno(config: ConfigRay) -> list[str]:
         f"- Python {platform.python_version()}, Ray {ray.__version__}, un solo nodo",
         f"- `ConfigRay`: {config.maximo_intentos} intentos con esperas de {esperas} s, "
         f"*timeout* de {config.timeout:g} s, cola de {config.tamano_cola} por destino",
+        "- Detector de fallos (D22): "
+        + (
+            "desactivado"
+            if config.periodo_detector is None
+            else f"*ping* cada {config.periodo_detector:g} s, caído tras "
+            f"{config.fallos_caida} fallos seguidos"
+        )
+        + ". Reconciliación periódica (D23): "
+        + (
+            "desactivada"
+            if config.periodo_reconciliacion is None or not config.reconciliar
+            else f"cada {config.periodo_reconciliacion:g} s"
+        ),
     ]
 
 
@@ -300,13 +367,15 @@ def informe(
     desconexiones: list[ResultadoDesconexion],
     config: ConfigRay,
     comando: str,
+    costos: Costos | None = None,
 ) -> str:
     calendario = sum(config.backoff(i) for i in range(1, config.maximo_intentos))
     lineas = [
         "# Mediciones",
         "",
-        "Retardo de propagación y convergencia tras una desconexión en la **Entrega 1 "
-        "(versión con Ray)**.",
+        "Retardo de propagación, convergencia tras una desconexión y costos de las "
+        "decisiones, **en un solo nodo**. Las mediciones entre dispositivos reales salen de "
+        "`bluejay.medir --cluster` (`mediciones_cluster.md`).",
         "",
         f"> Archivo generado por `{comando}`. No editarlo a mano: volver a correr el script. "
         "El método está en el docstring de `bluejay/medir.py`.",
@@ -377,18 +446,23 @@ def informe(
         "",
         "Gamma se desconecta X segundos (`set_online(False)`, D14). Apenas se desconecta, Beto "
         "publica K veces. Después gamma se reconecta y se mide cuánto tarda en tener todo lo "
-        "que le corresponde. La columna *esperada* es lo que predice el calendario de "
-        "reintentos de D6 (`convergencia_esperada` en `bluejay/medir.py`).",
+        "que le corresponde. Cada X se mide con las dos configuraciones:",
         "",
-        "| Offline | K | Llegaron a gamma | *Dead letters* | Convergencia esperada | "
+        f"- **{SOLO_REINTENTOS}**: la Entrega 1. La columna *esperada* es lo que predice el "
+        "calendario de reintentos de D6 (`convergencia_esperada` en `bluejay/medir.py`).",
+        f"- **{CON_DETECTOR}**: la Entrega 2. Lo *esperado* es, como mucho, un período del "
+        "detector: el próximo *ping* que responde despierta al entregador.",
+        "",
+        "| Modo | Offline | K | Llegaron a gamma | *Dead letters* | Convergencia esperada | "
         "Convergencia medida | Retardo a alpha (p95) |",
-        "|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for d in desconexiones:
         perdidas = f"{d.dead_letters} (esperadas: {d.perdidas_esperadas})"
+        esperada = _s(d.esperada) if d.modo == SOLO_REINTENTOS else f"≤ {_s(d.esperada)}"
         lineas.append(
-            f"| {d.offline:g} s | {d.publicadas} | {d.llegaron} | {perdidas} | "
-            f"{_s(d.esperada)} | {_s(d.convergencia)} | {_ms(d.alpha.p95)} |"
+            f"| {d.modo} | {d.offline:g} s | {d.publicadas} | {d.llegaron} | {perdidas} | "
+            f"{esperada} | {_s(d.convergencia)} | {_ms(d.alpha.p95)} |"
         )
     intentos = [0.0]
     for i in range(1, config.maximo_intentos):
@@ -404,15 +478,21 @@ def informe(
         "cae la reconexión. El peor caso es reconectarse justo después de un intento.",
         "- Cuando la cabeza llega, el resto de la cola sale enseguida, en orden. Las K "
         "publicaciones llegan casi juntas.",
-        f"- Con más de {calendario:g} s offline, la cabeza agota sus {config.maximo_intentos} "
-        "intentos y va a *dead letter*. Es una pérdida: gamma nunca la recibe "
-        "(`docs/fallos.md`, 2). Cada actividad tiene su propio contador, así que la siguiente "
-        f"empieza su calendario desde cero: se pierde **una por cada {calendario:g} s** de corte, "
-        "no toda la cola.",
+        f"- **Solo reintentos:** con más de {calendario:g} s offline, la cabeza agota sus "
+        f"{config.maximo_intentos} intentos y va a *dead letter*: gamma nunca la recibe. Cada "
+        "actividad tiene su propio contador, así que la siguiente empieza su calendario desde "
+        f"cero: se pierde **una por cada {calendario:g} s** de corte, no toda la cola.",
+        f"- **Con detector y reconciliación:** a los {config.fallos_caida} *pings* fallidos "
+        "gamma figura caída y el entregador deja de gastar intentos (D22): no hay *dead "
+        "letters*, sin importar cuánto dure el corte. Al volver, el primer *ping* que responde "
+        "despierta la cola, así que la convergencia ya no depende de en qué punto del "
+        "calendario cae la reconexión. Si algo se hubiera perdido igual, la reconciliación "
+        "lo pide al reconectar (D23).",
         "- **Alpha no se entera** del corte de gamma: su retardo queda en milisegundos, porque "
         "cada destino tiene su propia cola (D6) y publicar no espera a nadie (D4).",
         "",
-        "## 3. Compromisos",
+        *(_seccion_costos(costos) if costos else []),
+        "## 4. Compromisos",
         "",
         "- **Disponibilidad antes que consistencia** (CAP, Conf. 1). Mientras gamma está "
         "desconectado, beta y alpha siguen funcionando sin demora, y gamma también para sus "
@@ -425,14 +505,81 @@ def informe(
         "tras un corte largo se mediría en minutos.",
         "- **Durabilidad frente a memoria.** Rendirse tras "
         f"{config.maximo_intentos} intentos y acotar la cola evita que un destino que no vuelve "
-        "consuma memoria sin límite (Conf. 3), pero pierde mensajes. Recuperarlos requeriría "
-        "*pull* al reconectarse (*push-pull*, Conf. 5), que queda fuera de esta entrega.",
+        "consuma memoria sin límite (Conf. 3). En la Entrega 1 eso perdía mensajes; con la "
+        "reconciliación (*push-pull*, Conf. 5; D23) se recuperan mientras sigan dentro de la "
+        "ventana de retención del origen (D30). El costo es disco en el origen y una ronda "
+        "periódica de reconciliación por par.",
+        "- **Detectar antes frente a falsas sospechas.** Un *ping* más frecuente o menos "
+        "fallos para declarar caído reaccionan antes, pero confunden más seguido un servidor "
+        "lento con uno caído (Conf. 5). Como el detector solo deja de gastar intentos y nunca "
+        "descarta nada, una falsa sospecha cuesta retardo, no mensajes.",
         "- **Orden frente a retardo.** El FIFO por destino garantiza que un `Delete` nunca "
         "adelanta a su `Create` (D13), pero serializa: en ráfaga, el retardo de cada "
         "publicación incluye el de todas las anteriores hacia el mismo destino.",
         "",
     ]
     return "\n".join(lineas)
+
+
+def _seccion_costos(costos: Costos) -> list[str]:
+    lineas = [
+        "## 3. Costos de las decisiones",
+        "",
+        "Medidos en este proceso con un reloj monotónico, sin Ray (`bluejay/medir_costos.py`). "
+        "Son medianas.",
+        "",
+        "**Persistencia (D20).** Cada operación que modifica serializa el estado completo y lo "
+        "guarda en SQLite con `synchronous=FULL` (transacción + `fsync`) antes de responder:",
+        "",
+        "| Publicaciones en el servidor | Tamaño del estado | Serializar | Guardar | Total |",
+        "|---|---|---|---|---|",
+    ]
+    for c in costos.persistencia:
+        lineas.append(
+            f"| {c.publicaciones} | {c.bytes_estado / 1024:.0f} KiB | {c.serializar_ms:.2f} ms | "
+            f"{c.guardar_ms:.2f} ms | {c.serializar_ms + c.guardar_ms:.2f} ms |"
+        )
+    f = costos.firmas
+    lineas += [
+        "",
+        "El costo crece con el tamaño del estado, no con lo que cambió: es el precio de "
+        "guardar el núcleo entero (D20). Para una demo con cientos de publicaciones son "
+        "milisegundos; con decenas de miles convendría pasar a tablas por entidad, como "
+        "anticipa D20.",
+        "",
+        f"**Firmas (D24).** Firmar una actividad: {f.firmar_us:.0f} µs. Verificarla: "
+        f"{f.verificar_us:.0f} µs. Frente al milisegundo de una llamada entre actores, es "
+        "despreciable.",
+        "",
+        "**Fan-out al escribir (D5, D8).** Beto tiene N seguidores repartidos en M servidores "
+        "y publica:",
+        "",
+        "| Seguidores | Servidores | Entregas con *shared inbox* | Sin él (una por seguidor) "
+        "| `publicar` en el núcleo |",
+        "|---|---|---|---|---|",
+    ]
+    for c in costos.fan_out:
+        lineas.append(
+            f"| {c.seguidores} | {c.servidores} | {c.entregas} | {c.seguidores} | "
+            f"{c.publicar_ms:.2f} ms |"
+        )
+    lineas += [
+        "",
+        "Con *shared inbox* las entregas crecen con los **servidores**, no con los seguidores: "
+        "es lo que hace viable el *fan-out* al escribir en una federación. El receptor reparte "
+        "a sus usuarios localmente (D8).",
+        "",
+    ]
+    return lineas
+
+
+def medir_costos() -> Costos:
+    directorio = Path(__file__).resolve().parents[1] / "data"  # disco real, no tmpfs
+    return Costos(
+        persistencia=costo_persistencia((0, 100, 1000, 5000), directorio),
+        firmas=costo_firmas(),
+        fan_out=costo_fan_out(1000, (1, 10, 100)),
+    )
 
 
 # --- CLI ----------------------------------------------------------------------------------
@@ -462,26 +609,39 @@ async def _medir_todo(args: argparse.Namespace, config: ConfigRay) -> str:
 
     desconexiones = []
     for offline in args.offline:
-        print(f"Gamma offline {offline:g} s con {args.k} publicaciones…")
-        resultado = await _con_servidores(
-            config,
-            lambda s, offline=offline: medir_desconexion(s, offline, args.k, config),
-        )
-        desconexiones.append(resultado)
-        print(
-            f"  convergencia {_s(resultado.convergencia)} (esperada {_s(resultado.esperada)}), "
-            f"{resultado.llegaron}/{resultado.publicadas} llegaron, "
-            f"{resultado.dead_letters} dead letters"
-        )
+        for modo, crear_config in CONFIGS.items():
+            config_modo = crear_config()
+            print(f"Gamma offline {offline:g} s con {args.k} publicaciones, {modo}…")
+            resultado = await _con_servidores(
+                config_modo,
+                lambda s, offline=offline, c=config_modo, m=modo: medir_desconexion(
+                    s, offline, args.k, c, m
+                ),
+            )
+            desconexiones.append(resultado)
+            print(
+                f"  convergencia {_s(resultado.convergencia)} "
+                f"(esperada {_s(resultado.esperada)}), "
+                f"{resultado.llegaron}/{resultado.publicadas} llegaron, "
+                f"{resultado.dead_letters} dead letters"
+            )
+
+    print("Costos (persistencia, firmas, fan-out)…")
+    costos = medir_costos()
 
     comando = "uv run python -m bluejay.medir"
     if sys.argv[1:]:
         comando += " " + " ".join(sys.argv[1:])
-    return informe(propagacion, desconexiones, config, comando)
+    return informe(propagacion, desconexiones, config, comando, costos)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Mediciones de Blue Jay (Entrega 1)")
+    argv = sys.argv[1:] if argv is None else argv
+    if "--cluster" in argv:
+        from bluejay.medir_cluster import main as main_cluster
+
+        return main_cluster([a for a in argv if a != "--cluster"])
+    parser = argparse.ArgumentParser(description="Mediciones de Blue Jay en un solo nodo")
     parser.add_argument("--secuencial", type=int, default=100, help="publicaciones de a una")
     parser.add_argument("--rafaga", type=int, default=500, help="publicaciones en ráfaga")
     parser.add_argument(
@@ -495,7 +655,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--salida", type=Path, default=Path("docs/mediciones.md"))
     args = parser.parse_args(argv)
 
-    config = ConfigRay()  # los valores de la demo (D6), no los de las pruebas
+    config = ConfigRay()  # los valores de la demo (D6, D22, D23), no los de las pruebas
     if args.rafaga > config.tamano_cola:
         # Lo que no entra en la cola va a *dead letter* (D6) y la ráfaga nunca llegaría
         # completa: eso es el escenario de `test_cola_llena.py`, no una medición de retardo.

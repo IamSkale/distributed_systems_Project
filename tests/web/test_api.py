@@ -101,9 +101,9 @@ def test_republicar_y_deshacer(api):
 
 
 def test_dar_me_gusta_alterna_y_es_por_servidor(api):
-    uri = buscar(
-        api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋"
-    )["uri"]
+    uri = buscar(api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋")[
+        "uri"
+    ]
     assert buscar(api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋")[
         "likes"
     ] == {"cantidad": 0, "le_gusta": False}

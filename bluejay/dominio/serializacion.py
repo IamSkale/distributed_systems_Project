@@ -5,12 +5,18 @@ lado. `volcar` y `cargar` son inversas: `cargar(volcar(s))` se comporta igual qu
 incluidos los *tombstones* (D13), el registro de deduplicación (D7) y el orden de los
 motivos de cada línea de inicio (D10).
 
-Si cambia la forma del estado hay que subir `VERSION`: cargar un volcado de otra versión
-falla de forma explícita en vez de perder datos en silencio.
+Si cambia la forma del estado hay que subir `VERSION` y agregar el paso a `_MIGRACIONES`:
+un volcado de una versión vieja se migra al cargarlo, y uno de una versión desconocida falla
+de forma explícita en vez de perder datos en silencio.
+
+- Versión 1: Etapa H.
+- Versión 2: bloqueos (D26), fecha de cada ID procesado (D30); las publicaciones suman
+  menciones, versión y fecha de edición (D25, D27) y los usuarios, el hash de su clave (D29).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import fields
 from datetime import datetime
 from typing import Any
@@ -26,9 +32,9 @@ from bluejay.dominio.modelos import (
 )
 from bluejay.dominio.servidor import LIMITE_CARACTERES, ServidorBlueJay
 
-VERSION = 1
+VERSION = 2
 
-_CAMPOS_FECHA = frozenset({"creado", "obtenido", "publicada", "recibida", "eliminada"})
+_CAMPOS_FECHA = frozenset({"creado", "obtenido", "publicada", "recibida", "eliminada", "editada"})
 
 
 class EstadoIncompatible(ValueError):
@@ -46,7 +52,9 @@ def _a_dict(modelo: Any) -> dict[str, Any]:
 def _desde_dict[T](clase: type[T], datos: dict[str, Any]) -> T:
     return clase(
         **{
-            campo: datetime.fromisoformat(valor) if campo in _CAMPOS_FECHA else valor
+            campo: datetime.fromisoformat(valor)
+            if campo in _CAMPOS_FECHA and valor is not None
+            else valor
             for campo, valor in datos.items()
         }
     )
@@ -80,7 +88,8 @@ def volcar(servidor: ServidorBlueJay) -> dict[str, Any]:
             ]
             for username, linea in servidor._inicio.items()
         },
-        "procesadas": sorted(servidor._procesadas),
+        "bloqueos": sorted([a, b] for a, b in servidor._bloqueos),
+        "procesadas": {i: cuando.isoformat() for i, cuando in sorted(servidor._procesadas.items())},
         "pendientes": {
             uri: [_a_dict(r) for r in esperando] for uri, esperando in servidor._pendientes.items()
         },
@@ -89,10 +98,28 @@ def volcar(servidor: ServidorBlueJay) -> dict[str, Any]:
     }
 
 
+def _migrar_1_a_2(datos: dict[str, Any]) -> dict[str, Any]:
+    """Sin bloqueos; los IDs procesados no tenían fecha: se toma la del volcado (se podan
+    una ventana después de migrar, nunca antes). Los campos nuevos de los modelos tienen
+    valor por defecto."""
+    cuando = datetime.now().astimezone().isoformat()
+    return {
+        **datos,
+        "version": 2,
+        "bloqueos": [],
+        "procesadas": {i: cuando for i in datos["procesadas"]},
+    }
+
+
+_MIGRACIONES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrar_1_a_2}
+
+
 def cargar(
     datos: dict[str, Any], dominio: str, limite_caracteres: int = LIMITE_CARACTERES
 ) -> ServidorBlueJay:
     """Reconstruye el servidor. El límite de caracteres es configuración, no estado."""
+    while datos.get("version") in _MIGRACIONES:
+        datos = _MIGRACIONES[datos["version"]](datos)
     if datos.get("version") != VERSION:
         raise EstadoIncompatible(
             f"El estado guardado es de la versión {datos.get('version')!r}; se esperaba {VERSION}"
@@ -134,7 +161,10 @@ def cargar(
         )
         for username, entradas in datos["inicio"].items()
     }
-    servidor._procesadas = set(datos["procesadas"])
+    servidor._bloqueos = {(a, b) for a, b in datos["bloqueos"]}
+    servidor._procesadas = {
+        i: datetime.fromisoformat(cuando) for i, cuando in datos["procesadas"].items()
+    }
     servidor._pendientes = {
         uri: [_desde_dict(Republicacion, d) for d in esperando]
         for uri, esperando in datos["pendientes"].items()

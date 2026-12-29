@@ -42,18 +42,20 @@ class ActividadInvalida(ValueError):
 
 class Tipo(StrEnum):
     CREATE = "Create"
+    UPDATE = "Update"  # edición de una publicación (D25) o cambio de perfil
     DELETE = "Delete"
     ANNOUNCE = "Announce"
     UNDO = "Undo"
     FOLLOW = "Follow"
     ACCEPT = "Accept"
     REJECT = "Reject"
+    BLOCK = "Block"  # D26
 
 
 NOTE = "Note"
 PERSON = "Person"
 TOMBSTONE = "Tombstone"
-TIPOS_DESHACIBLES = {Tipo.FOLLOW, Tipo.ANNOUNCE}
+TIPOS_DESHACIBLES = {Tipo.FOLLOW, Tipo.ANNOUNCE, Tipo.BLOCK}
 
 
 # --- Fechas ----------------------------------------------------------------------
@@ -85,16 +87,24 @@ def _resumen(actividad: Actividad) -> Actividad:
     return {k: actividad[k] for k in ("id", "type", "actor", "object")}
 
 
-def note(publicacion: Publicacion) -> dict[str, str]:
-    """Objeto `Note` de una publicación. También es la respuesta de `obtener_objeto` (D12)."""
-    return {
+def note(publicacion: Publicacion) -> dict[str, Any]:
+    """Objeto `Note` de una publicación. También es la respuesta de `obtener_objeto` (D12).
+
+    `version` ordena las ediciones (D25); `mentions` es la audiencia de una "directa" (D27).
+    """
+    objeto: dict[str, Any] = {
         "id": publicacion.uri,
         "type": NOTE,
         "attributedTo": publicacion.autor,
         "content": publicacion.contenido,
         "visibility": str(publicacion.visibilidad),
         "published": fecha_a_texto(publicacion.publicada),
+        "mentions": list(publicacion.menciones),
+        "version": publicacion.version,
     }
+    if publicacion.editada is not None:
+        objeto["updated"] = fecha_a_texto(publicacion.editada)
+    return objeto
 
 
 def tombstone(uri_publicacion: str) -> dict[str, str]:
@@ -123,6 +133,36 @@ def crear_create(publicacion: Publicacion) -> Actividad:
         "actor": publicacion.autor,
         "published": fecha_a_texto(publicacion.publicada),
         "object": note(publicacion),
+    }
+
+
+def crear_update(publicacion: Publicacion) -> Actividad:
+    """Edición de una publicación (D25): lleva el `Note` completo con su versión nueva."""
+    return {
+        "id": uri_actividad(publicacion.dominio_origen),
+        "type": str(Tipo.UPDATE),
+        "actor": publicacion.autor,
+        "object": note(publicacion),
+    }
+
+
+def crear_update_persona(usuario: Usuario) -> Actividad:
+    """Cambio de perfil (nombre, cuenta protegida): refresca las cachés remotas (K.5)."""
+    return {
+        "id": uri_actividad(usuario.dominio),
+        "type": str(Tipo.UPDATE),
+        "actor": usuario.uri,
+        "object": persona(usuario),
+    }
+
+
+def crear_block(actor: str, bloqueado: str) -> Actividad:
+    """`actor` bloquea a `bloqueado` (D26). Va solo al servidor del bloqueado."""
+    return {
+        "id": uri_actividad(dominio_de(actor)),
+        "type": str(Tipo.BLOCK),
+        "actor": actor,
+        "object": bloqueado,
     }
 
 
@@ -177,7 +217,8 @@ def _respuesta_a_follow(tipo: Tipo, follow: Actividad) -> Actividad:
 
 
 def crear_undo(actividad: Actividad) -> Actividad:
-    """Deshace un `Follow` (dejar de seguir) o un `Announce` (deshacer republicación)."""
+    """Deshace un `Follow` (dejar de seguir), un `Announce` (deshacer republicación) o un
+    `Block` (desbloquear)."""
     if actividad["type"] not in TIPOS_DESHACIBLES:
         raise ValueError(f"No se puede deshacer una actividad {actividad['type']!r}")
     actor = actividad["actor"]
@@ -234,7 +275,7 @@ def _exigir_mismo_dominio(uri: str, dominio: str, que: str) -> None:
         raise ActividadInvalida(f"{que} {uri!r} no pertenece a {dominio!r}")
 
 
-def validar_note(objeto: Any, dominio_origen: str) -> dict[str, str]:
+def validar_note(objeto: Any, dominio_origen: str) -> dict[str, Any]:
     """Valida un `Note` recibido de `dominio_origen` (en un `Create` o en `obtener_objeto`)."""
     if not isinstance(objeto, dict) or objeto.get("type") != NOTE:
         raise ActividadInvalida("Se esperaba un objeto de tipo 'Note'")
@@ -249,17 +290,30 @@ def validar_note(objeto: Any, dominio_origen: str) -> dict[str, str]:
         visibilidad = Visibilidad(objeto.get("visibility"))
     except ValueError as error:
         raise ActividadInvalida(f"Visibilidad desconocida: {objeto.get('visibility')!r}") from error
-    return {
+    menciones = objeto.get("mentions", [])
+    if not isinstance(menciones, list):
+        raise ActividadInvalida("El campo 'mentions' debe ser una lista")
+    menciones = [_uri_actor({"mention": m}, "mention") for m in menciones]
+    # Sin `version`, es la primera (compatibilidad con la Entrega 1, Conf. 4).
+    version = objeto.get("version", 1)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ActividadInvalida(f"Versión inválida: {version!r}")
+    normalizado: dict[str, Any] = {
         "id": uri,
         "type": NOTE,
         "attributedTo": autor,
         "content": contenido,
         "visibility": str(visibilidad),
         "published": _fecha(objeto, "published"),
+        "mentions": menciones,
+        "version": version,
     }
+    if objeto.get("updated") is not None:
+        normalizado["updated"] = _fecha(objeto, "updated")
+    return normalizado
 
 
-def validar_objeto(objeto: Any, dominio_origen: str) -> dict[str, str]:
+def validar_objeto(objeto: Any, dominio_origen: str) -> dict[str, Any]:
     """Valida la respuesta de `obtener_objeto`: un `Note` o un `Tombstone` (D12, D13)."""
     if isinstance(objeto, dict) and objeto.get("type") == TOMBSTONE:
         uri = _uri(objeto, "id")
@@ -291,6 +345,28 @@ def _validar_create(actividad: Actividad, base: Actividad) -> Actividad:
     if objeto["attributedTo"] != base["actor"]:
         raise ActividadInvalida("El autor de la publicación no es quien envía el Create")
     return {**base, "published": objeto["published"], "object": objeto}
+
+
+def _validar_update(actividad: Actividad, base: Actividad) -> Actividad:
+    """Solo el dueño edita: el autor de la publicación, o el propio actor si es su perfil."""
+    objeto = _objeto_dict(actividad)
+    origen = dominio_de(base["actor"])
+    if objeto.get("type") == PERSON:
+        persona_valida = validar_persona(objeto, origen)
+        if persona_valida["id"] != base["actor"]:
+            raise ActividadInvalida("Solo el propio actor puede cambiar su perfil")
+        return {**base, "object": persona_valida}
+    nota = validar_note(objeto, origen)
+    if nota["attributedTo"] != base["actor"]:
+        raise ActividadInvalida("Solo el autor puede editar la publicación")
+    return {**base, "object": nota}
+
+
+def _validar_block(actividad: Actividad, base: Actividad) -> Actividad:
+    bloqueado = _uri_actor(actividad, "object")
+    if bloqueado == base["actor"]:
+        raise ActividadInvalida("Un usuario no puede bloquearse a sí mismo")
+    return {**base, "object": bloqueado}
 
 
 def _validar_delete(actividad: Actividad, base: Actividad) -> Actividad:
@@ -343,6 +419,13 @@ def _validar_undo(actividad: Actividad, base: Actividad) -> Actividad:
     tipo = objeto.get("type")
     if tipo == Tipo.FOLLOW:
         deshecha = _validar_follow_incrustado(objeto)
+    elif tipo == Tipo.BLOCK:
+        deshecha = {
+            "id": _uri(objeto, "id"),
+            "type": str(Tipo.BLOCK),
+            "actor": _uri_actor(objeto, "actor"),
+            "object": _uri_actor(objeto, "object"),
+        }
     elif tipo == Tipo.ANNOUNCE:
         deshecha = {
             "id": _uri(objeto, "id"),
@@ -359,6 +442,8 @@ def _validar_undo(actividad: Actividad, base: Actividad) -> Actividad:
 
 _VALIDADORES = {
     Tipo.CREATE: _validar_create,
+    Tipo.UPDATE: _validar_update,
+    Tipo.BLOCK: _validar_block,
     Tipo.DELETE: _validar_delete,
     Tipo.ANNOUNCE: _validar_announce,
     Tipo.FOLLOW: _validar_follow,
@@ -396,14 +481,18 @@ def validar(actividad: Any, dominio_remitente: str) -> Actividad:
 # --- Conversión a modelos ---------------------------------------------------------
 
 
-def publicacion_desde_note(objeto: dict[str, str]) -> Publicacion:
+def publicacion_desde_note(objeto: dict[str, Any]) -> Publicacion:
     """`Note` ya validado -> `Publicacion` (copia local; `recibida` es ahora)."""
+    actualizada = objeto.get("updated")
     return Publicacion(
         uri=objeto["id"],
         autor=objeto["attributedTo"],
         contenido=objeto["content"],
         visibilidad=Visibilidad(objeto["visibility"]),
         publicada=texto_a_fecha(objeto["published"]),
+        menciones=tuple(objeto.get("mentions", ())),
+        version=objeto.get("version", 1),
+        editada=None if actualizada is None else texto_a_fecha(actualizada),
     )
 
 

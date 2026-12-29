@@ -1,9 +1,12 @@
 """Etapa E.2: reintentos agotados (D6; docs/fallos.md, 2).
 
 Con `config_pruebas` el entregador se rinde tras 3 intentos (~60 ms). Gamma sigue offline
-más que eso: la entrega pasa a *dead letter* y la publicación no llega nunca a gamma, ni
-siquiera al reconectarse (no hay *pull* de lo perdido en esta entrega). La cola de beta
-hacia gamma no queda trabada: lo que Beto publica después sí llega.
+más que eso: la entrega pasa a *dead letter*. La cola de beta hacia gamma no queda trabada:
+lo que Beto publica después sí llega.
+
+Desde la Etapa I la *dead letter* ya no es una pérdida permanente: al llegar la publicación
+siguiente, gamma ve un hueco en la secuencia de beta y le pide reconciliar (D23), así que la
+perdida también llega, en su lugar cronológico.
 """
 
 import asyncio
@@ -50,6 +53,13 @@ def test_reintentos_agotados_van_a_dead_letter(crear_servidores):
             return nueva.uri in uris(await gamma.llamar.remote("linea_inicio", "caro"))
 
         await esperar_hasta(llega_la_nueva)
-        assert uris(await gamma.llamar.remote("linea_inicio", "caro")) == [nueva.uri]
+
+        async def llega_tambien_la_perdida():
+            linea = uris(await gamma.llamar.remote("linea_inicio", "caro"))
+            return linea == [nueva.uri, perdida.uri]
+
+        await esperar_hasta(llega_tambien_la_perdida)
+        recon = (await gamma.transporte.remote())["reconciliacion"]
+        assert recon["recibidas"] == {"beta.local": 3} and recon["con_hueco"] == []
 
     asyncio.run(cuerpo())
