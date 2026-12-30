@@ -212,9 +212,16 @@ def crear_app(
 
     def error(estado: int):
         async def manejador(_: Request, exc: Exception) -> JSONResponse:
-            return JSONResponse(status_code=estado, content={"detail": str(exc).strip("'\"")})
+            return JSONResponse(status_code=estado, content={"detail": str(exc)})
 
         return manejador
+
+    async def sin_respuesta(_: Request, exc: TimeoutError) -> JSONResponse:
+        # La operación pudo haberse aplicado igual: solo se sabe que no hubo respuesta.
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "El servidor tardó demasiado en responder. Revisá si se aplicó."},
+        )
 
     async def no_autorizado(_: Request, exc: NoAutorizado) -> JSONResponse:
         return JSONResponse(status_code=exc.estado, content={"detail": str(exc)})
@@ -222,6 +229,7 @@ def crear_app(
     app.add_exception_handler(NoEncontrado, error(404))
     app.add_exception_handler(ServidorDesconocido, error(404))
     app.add_exception_handler(ServidorNoDisponible, error(503))
+    app.add_exception_handler(TimeoutError, sin_respuesta)
     app.add_exception_handler(ErrorOperacion, error(400))
     app.add_exception_handler(ValueError, error(400))
     app.add_exception_handler(NoAutorizado, no_autorizado)

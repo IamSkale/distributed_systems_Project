@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 import ray
 from ray.actor import ActorHandle
-from ray.exceptions import RayActorError
+from ray.exceptions import RayActorError, RayTaskError
 
 from bluejay.dominio.actividades import ActividadInvalida
 from bluejay.dominio.modelos import dominio_de
@@ -181,7 +181,14 @@ class BackendRay:
         try:
             return await asyncio.wait_for(objeto_ref, timeout=self._config.timeout)
         except RayActorError as error:
-            raise ServidorDesconocido(f"El servidor no responde: {error}") from error
+            raise ServidorDesconocido(
+                "El servidor no responde. Probá de nuevo en unos segundos."
+            ) from error
+        except RayTaskError as error:
+            # El texto de la excepción de Ray es el rastro completo: se lanza la original.
+            if isinstance(error.cause, Exception):
+                raise error.cause from error
+            raise
 
     async def dominios(self) -> list[str]:
         return list(self._dominios)
