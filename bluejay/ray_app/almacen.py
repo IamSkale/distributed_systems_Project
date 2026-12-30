@@ -1,27 +1,4 @@
-"""`Almacen`: la base SQLite de un servidor, en el disco de su nodo (Etapa H, D20).
-
-Un archivo por dominio y un solo escritor, el `ServidorActor` de ese dominio
-(*shared-nothing*, Conf. 3). Tablas:
-
-- `estado`: el núcleo serializado (`bluejay.dominio.serializacion`), una sola fila.
-- `outbox`: entregas no confirmadas. El `id` crece siempre y **nunca se reutiliza**
-  (`AUTOINCREMENT`): es el orden FIFO y la marca con la que el entregador descarta repetidos.
-  Cada fila lleva su número de secuencia hacia ese destino (D23) y su firma (D24).
-- `enviadas`: lo que se envió a cada destino, con su número, aunque ya esté confirmado. Es
-  lo que se le vuelve a enviar a un destino que pide reconciliar (D23). Se poda por
-  cantidad y por antigüedad (D30).
-- `secuencias`: el último número usado hacia cada destino. Aparte de `enviadas` para que
-  podarla no haga volver a empezar la numeración.
-- `metadatos`: encarnación (D21, D22), clave privada (D24) y registro de entrada (D23).
-
-`guardar` escribe el estado, las entregas que generó y los metadatos que cambiaron en **la
-misma transacción**: tras un *crash* están todas las cosas o ninguna. Con
-`synchronous=FULL`, cuando `guardar` vuelve, la transacción sobrevive también a un corte de
-energía (en modo WAL, `NORMAL` no lo garantiza).
-
-`Almacen.en_memoria` usa una base SQLite en memoria: el mismo código, sin persistencia (modo
-de un solo nodo de la Entrega 1, mediciones y pruebas rápidas).
-"""
+"""Almacenamiento en SQLite del estado y las entregas de un servidor."""
 
 from __future__ import annotations
 
@@ -63,13 +40,13 @@ CREATE TABLE IF NOT EXISTS metadatos (
 );
 """
 
-# Columnas que se agregaron después de la Etapa H: una base vieja se actualiza al abrirla.
+# Columnas que se agregan a las bases creadas con un esquema anterior.
 _COLUMNAS_NUEVAS = {"outbox": {"seq": "INTEGER", "firma": "TEXT"}}
 
 
 @dataclass(frozen=True, slots=True)
 class Saliente:
-    """Una entrega lista para guardar: numerada y firmada (D23, D24)."""
+    """Entrega numerada y firmada, lista para guardar."""
 
     destino: str
     actividad: dict[str, Any]
@@ -88,12 +65,8 @@ class FilaOutbox:
 
 class Almacen:
     def __init__(self, directorio: str | Path, dominio: str) -> None:
-        # `~` se expande en el nodo donde corre el actor, no en el que lo creó: sirve para
-        # dispositivos donde el proyecto está en rutas distintas (`bluejay.medir --cluster`).
         directorio = Path(directorio).expanduser()
         if not directorio.is_absolute():
-            # Con `uv run`, Ray ejecuta los actores desde una copia temporal del proyecto:
-            # una ruta relativa dejaría la base en /tmp sin avisar.
             raise ValueError(f"El directorio de datos debe ser absoluto: {str(directorio)!r}")
         directorio.mkdir(parents=True, exist_ok=True)
         self.ruta: Path | None = directorio / f"{validar_dominio(dominio)}.db"
@@ -107,13 +80,7 @@ class Almacen:
         almacen._abrir(":memory:")
         return almacen
 
-    @property
-    def persistente(self) -> bool:
-        return self.ruta is not None
-
     def _abrir(self, ruta: str) -> None:
-        # Sin concurrencia real: todo pasa por el bucle de eventos del actor. El control de
-        # hilo se desactiva porque Ray no promete construir el actor en ese mismo hilo.
         self._db = sqlite3.connect(ruta, check_same_thread=False)
         if ruta != ":memory:":
             self._db.execute("PRAGMA journal_mode=WAL")
@@ -141,9 +108,7 @@ class Almacen:
         salientes: list[Saliente] | list[Entrega],
         metadatos: dict[str, str] | None = None,
     ) -> None:
-        """Una transacción: se confirma entera o se deshace entera. `estado=None` no toca
-        el estado guardado (modo en memoria: no hace falta serializarlo). Acepta también
-        `Entrega` del núcleo, sin firma."""
+        """Guarda el estado, las entregas y los metadatos en una sola transacción."""
         ahora = time.time()
         salientes = [
             s if isinstance(s, Saliente) else Saliente(s.destino, s.actividad, s.seq)
@@ -177,7 +142,7 @@ class Almacen:
                 )
 
     def outbox(self, desde: int = 0, limite: int = -1) -> list[FilaOutbox]:
-        """Entregas no confirmadas con `id > desde`, en orden (`limite=-1`: todas)."""
+        """Entregas sin confirmar, en orden."""
         filas = self._db.execute(
             "SELECT id, destino, actividad, seq, firma FROM outbox"
             " WHERE id > ? ORDER BY id LIMIT ?",
@@ -189,19 +154,18 @@ class Almacen:
         ]
 
     def confirmar(self, ids: list[int]) -> None:
-        """Borra entregas terminadas. Confirmar dos veces no tiene efecto."""
+        """Borra las entregas terminadas."""
         with self._db:
             self._db.executemany("DELETE FROM outbox WHERE id = ?", [(i,) for i in ids])
 
-    # --- Reconciliación (D23) y retención (D30) -----------------------------------------
+    # --- Reconciliación y retención -----------------------------------------
 
     def secuencias(self) -> dict[str, int]:
         """Último número usado hacia cada destino."""
         return dict(self._db.execute("SELECT destino, ultimo FROM secuencias"))
 
     def enviadas_desde(self, destino: str, desde: int) -> tuple[list[Saliente], int | None]:
-        """Lo retenido para `destino` con número mayor que `desde`, en orden, y el número
-        más viejo que todavía se retiene (`None` si no queda nada)."""
+        """Entregas ya enviadas a un destino a partir de un número."""
         filas = self._db.execute(
             "SELECT seq, actividad, firma FROM enviadas WHERE destino = ? AND seq > ? ORDER BY seq",
             (destino, desde),
@@ -212,8 +176,7 @@ class Almacen:
         return [Saliente(destino, json.loads(t), seq, firma) for seq, t, firma in filas], primero
 
     def reencolar(self, salientes: list[Saliente]) -> None:
-        """Vuelve a poner en el *outbox* entregas ya numeradas y firmadas (reconciliación):
-        conservan su número y su firma, así que `enviadas` y `secuencias` no cambian."""
+        """Vuelve a poner entregas en la cola de salida."""
         with self._db:
             self._db.executemany(
                 "INSERT INTO outbox (destino, actividad, seq, firma) VALUES (?, ?, ?, ?)",
@@ -228,8 +191,7 @@ class Almacen:
         firmar: Callable[[str, dict[str, Any], int], str],
         metadatos: dict[str, str],
     ) -> None:
-        """Vuelve a firmar todo lo numerado del *outbox* y de `enviadas`, y guarda los
-        metadatos (la clave nueva), en una transacción (rotación de claves, D24)."""
+        """Vuelve a firmar las entregas guardadas con una clave nueva."""
         with self._db:
             for tabla, clave in (("outbox", "id"), ("enviadas", "rowid")):
                 filas = self._db.execute(
@@ -246,8 +208,7 @@ class Almacen:
                 )
 
     def podar_enviadas(self, antes_de: float, maximo_por_destino: int) -> int:
-        """Borra de `enviadas` lo creado antes de `antes_de` y lo que exceda el máximo por
-        destino (se quedan los más nuevos). Devuelve cuántas filas borró."""
+        """Borra las entregas enviadas más viejas y devuelve cuántas eran."""
         with self._db:
             viejas = self._db.execute("DELETE FROM enviadas WHERE creada < ?", (antes_de,))
             sobrantes = self._db.execute(
@@ -267,7 +228,7 @@ class Almacen:
         return None if fila is None else fila[0]
 
     def nueva_encarnacion(self) -> int:
-        """Suma uno a la encarnación y la devuelve: 1 en el primer arranque (D21, D22)."""
+        """Incrementa y devuelve el contador de arranques."""
         with self._db:
             fila = self._db.execute(
                 "INSERT INTO metadatos (clave, valor) VALUES ('encarnacion', '1') "

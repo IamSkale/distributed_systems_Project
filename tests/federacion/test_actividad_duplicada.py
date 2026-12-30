@@ -1,10 +1,4 @@
-"""Etapa E.4: actividad duplicada (D7; docs/fallos.md, 4).
-
-La entrega es *at-least-once*: si el `timeout` del entregador vence después de que el
-receptor procesó la actividad (se pierde el "ACK", Conf. 4), el entregador la reintenta y
-llega dos veces. Se simula entregando el mismo `Create` dos veces al `inbox` de alpha, y
-una tercera con otro ID de actividad para la misma publicación.
-"""
+"""Una actividad repetida se aplica una sola vez."""
 
 import asyncio
 from dataclasses import replace
@@ -19,8 +13,7 @@ from tests.federacion.ayudas import BETO, esperar_hasta, uris
 
 @pytest.fixture
 def config():
-    """Estas actividades se inyectan a mano en el `inbox`, sin pasar por el entregador de
-    beta: no van firmadas. La verificación de firmas se prueba en `test_firmas.py`."""
+    """Acepta actividades sin firmar."""
     return replace(config_pruebas(), exigir_firmas=False)
 
 
@@ -49,11 +42,9 @@ def test_create_duplicado_aparece_una_vez(crear_servidores):
         await alpha.inbox.remote(create, "beta.local")
         procesadas = (await alpha.estado.remote())["actividades_procesadas"]
 
-        # Mismo ID: lo descarta la deduplicación sin volver a procesarlo.
         await alpha.inbox.remote(create, "beta.local")
         assert (await alpha.estado.remote())["actividades_procesadas"] == procesadas
 
-        # Otro ID, misma publicación: lo frena el handler, que es idempotente por sí mismo.
         await alpha.inbox.remote(act.crear_create(hola), "beta.local")
 
         assert uris(await alpha.llamar.remote("linea_inicio", "ana")) == [hola.uri]

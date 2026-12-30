@@ -1,4 +1,4 @@
-"""Flujo 5: destino desconectado, reintentos con backoff y entrega al reconectar (D6, D14)."""
+"""Reintentos de entrega mientras el destino está desconectado."""
 
 import asyncio
 
@@ -9,8 +9,6 @@ from tests.federacion.ayudas import config_paciente, esperar_hasta
 
 @pytest.fixture
 def config():
-    # Con `config_pruebas` los reintentos se agotan en ~60 ms: la prueba reconectaba a beta
-    # "a tiempo" solo si la máquina era rápida.
     return config_paciente()
 
 
@@ -27,7 +25,7 @@ def test_reintenta_con_backoff_y_entrega_al_reconectar(crear_servidores):
         await alpha.llamar.remote("seguir", "ana", "@beto@beta.local")
 
         async def hubo_al_menos_un_reintento():
-            transporte = await alpha.llamar.remote("estado")  # solo para turnar el loop
+            transporte = await alpha.llamar.remote("estado")
             pendientes = (await alpha.transporte.remote())["pendientes"]
             return any(p["intentos"] >= 1 for p in pendientes) and transporte is not None
 

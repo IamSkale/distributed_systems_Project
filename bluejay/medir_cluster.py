@@ -1,35 +1,4 @@
-"""Mediciones entre dispositivos reales (Etapa L, D31).
-
-    uv run python -m bluejay.medir --cluster [--nodos alpha beta gamma] [--n 50]
-        [--offline 2 5 10] [--k 5] [--manual] [--salida docs/mediciones_cluster.md]
-
-Se ejecuta en **un** dispositivo ya unido al clúster (`ray start ...`, ver
-`docs/despliegue.md`). Crea servidores **propios de la medición** (`alpha.medicion`,
-`beta.medicion`, ...) en un *namespace* nuevo: piden el mismo recurso que los de la demo
-(`bluejay_alpha`, ...), así que cada uno vive en el dispositivo de su nombre, pero no tocan
-los datos de la demo. Persisten en `~/.local/share/bluejay-medicion/<id>` de cada
-dispositivo (D20), como un servidor de verdad.
-
-**Un solo reloj (D31).** Entre dispositivos no se pueden restar horas de pared: incluirían
-el desfase entre sus relojes (Conf. 6). Todos los tiempos los toma este proceso con
-`time.perf_counter` (monotónico): marca antes de pedir la acción y cuando **observa** el
-efecto consultando al destino. El resultado incluye una consulta de ida y vuelta al destino
-(se informa aparte, como "RTT"), y por eso es una cota superior del retardo real.
-
-Escenarios:
-
-1. **RTT** de este proceso a cada servidor (`ping`).
-2. **Propagación**: el servidor del segundo nodo publica N veces de a una; se mide cuándo
-   aparece cada publicación en los demás.
-3. **Desconexión simulada** (`set_online`, D14) de X segundos del último nodo, con la
-   configuración de la Entrega 2 (detector y reconciliación).
-4. **Corte real** (`--manual`): el operador apaga o desconecta el dispositivo del último
-   nodo y lo vuelve a unir; se mide cuánto tarda en volver a responder su servidor
-   (reinicio del actor, D21) y en tener todo lo publicado mientras tanto.
-
-Lo que no se puede automatizar (apagar un equipo, cortar el wifi) lo hace una persona: el
-script espera a que presione Enter.
-"""
+"""Mediciones entre los dispositivos de un clúster real."""
 
 from __future__ import annotations
 
@@ -54,21 +23,21 @@ SUFIJO = "medicion"
 
 @dataclass(frozen=True)
 class ResultadoCorte:
-    offline: float  # segundos que el operador tuvo el dispositivo fuera
-    recuperacion: float | None  # desde "volvió" hasta que su servidor responde
-    convergencia: float | None  # desde "volvió" hasta tener las K publicaciones
+    offline: float
+    recuperacion: float | None
+    convergencia: float | None
     publicadas: int
     llegaron: int
 
 
 async def _cuando(condicion, timeout: float, intervalo: float = 0.002) -> float | None:
-    """Segundos (reloj monotónico) hasta que `condicion` se cumple, o `None`."""
+    """Segundos hasta que se cumple la condición, o `None` si no se cumple."""
     inicio = time.perf_counter()
     while time.perf_counter() - inicio < timeout:
         try:
             if await condicion():
                 return time.perf_counter() - inicio
-        except Exception:  # noqa: BLE001 - el destino puede estar caído o reiniciándose
+        except Exception:  # noqa: BLE001
             pass
         await asyncio.sleep(intervalo)
     return None
@@ -79,7 +48,7 @@ async def _publicaciones(servidor: ActorHandle) -> int:
 
 
 async def preparar(servidores: dict[str, ActorHandle], origen: str) -> None:
-    """El usuario `autor` del origen es seguido por un `lector` en cada otro servidor."""
+    """Crea los usuarios y seguimientos necesarios para medir."""
     await servidores[origen].llamar.remote("registrar_usuario", "autor", "Autor")
     for dominio, servidor in servidores.items():
         if dominio == origen:
@@ -130,8 +99,7 @@ async def medir_propagacion(
 async def medir_desconexion(
     servidores: dict[str, ActorHandle], origen: str, destino: str, offline: float, k: int
 ) -> tuple[float | None, int]:
-    """`set_online(False)` del destino durante `offline` s. Devuelve la convergencia desde
-    la reconexión y cuántas de las K llegaron."""
+    """Mide cuánto tarda un servidor en ponerse al día tras desconectarse."""
     servidor = servidores[destino]
     base = await _publicaciones(servidor)
     await servidor.set_online.remote(False)
@@ -178,7 +146,7 @@ async def medir_corte_real(
         convergencia = time.perf_counter() - vuelta
     try:
         llegaron = await _publicaciones(servidor) - base
-    except Exception:  # noqa: BLE001 - no volvió
+    except Exception:  # noqa: BLE001
         llegaron = 0
     return ResultadoCorte(
         offline=vuelta - caida,
@@ -224,8 +192,7 @@ def informe(
     lineas = [
         "# Mediciones entre dispositivos",
         "",
-        f"> Archivo generado por `{comando}`. No editarlo a mano. El método está en el "
-        "docstring de `bluejay/medir_cluster.py`.",
+        f"> Archivo generado por `{comando}`. No editarlo a mano.",
         "",
         "## Entorno",
         "",
@@ -359,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
         for servidor in servidores.values():
             try:
                 ray.get(servidor.destruir.remote(), timeout=10)
-            except Exception:  # noqa: BLE001 - mejor esfuerzo
+            except Exception:  # noqa: BLE001
                 pass
             ray.kill(servidor, no_restart=True)
         ray.shutdown()

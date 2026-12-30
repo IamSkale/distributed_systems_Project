@@ -16,22 +16,20 @@ const nuevoUsuarioBtn = $("#nuevo-usuario-btn");
 const CLAVE_SESION = "bluejay.sesion";
 const TAMANO_PAGINA = 20;
 
-// Dos modos (docs/api.md, "Sesión"):
-// - "abierto" (Entrega 1, `bluejay.web`): se elige servidor y usuario con los selectores.
-// - "sesion" (Entrega 2, `bluejay.nodo`): cada persona entra con su contraseña (D29).
+// Modo "abierto": se elige servidor y usuario. Modo "sesion": se entra con contraseña.
 let modo = "abierto";
 let sesion = { dominio: null, username: null };
-let perfilPropio = null; // Perfil (docs/api.md) del usuario de la sesión.
+let perfilPropio = null; // perfil del usuario de la sesión
 let activeSection = "inicio";
 let intervaloActualizacion = null;
-let ultimoDibujo = 0; // último dibujo empezado
-let ultimoMostrado = 0; // último dibujo que llegó a la pantalla
-let explorarCual = "local"; // pestaña de Explorar: "local" o "federada"
-let perfilAbierto = null; // handle del perfil ajeno que se está mirando
-// "Cargar más" (D28): cómo pedir la página siguiente de la lista en pantalla.
-let paginacion = null; // { cargar: (antes) => Promise<items>, cursor, extra }
+let ultimoDibujo = 0;
+let ultimoMostrado = 0;
+let explorarCual = "local";
+let perfilAbierto = null;
+// Página siguiente de la lista en pantalla.
+let paginacion = null;
 
-// Pantallas que se vuelven a pedir solas. "search" no: se perdería lo que se escribió.
+// Pantallas que se actualizan solas.
 const SECCIONES_ACTUALIZABLES = ["inicio", "explorar", "profile", "persona", "requests", "settings"];
 
 const VISIBILIDADES = {
@@ -98,13 +96,10 @@ function notify(message, type = "info") {
   setTimeout(() => item.remove(), 3200);
 }
 
-// Las pantallas que esperan datos llaman a esto al empezar a dibujarse y, al recibirlos,
-// preguntan si todavía hay que mostrarlos. No, si mientras tanto se cambió de pantalla o de
-// usuario, o si ya se mostró una respuesta más nueva. Un refresco de la misma pantalla no
-// anula al anterior: con un servidor lento, nunca llegaría a verse ninguno.
+// Evita mostrar respuestas viejas si cambió la pantalla o el usuario.
 function empezarDibujo() {
   const seccion = activeSection;
-  const quien = sesion; // se reemplaza entera al cambiar de servidor o de usuario
+  const quien = sesion;
   const turno = ++ultimoDibujo;
 
   return () => {
@@ -132,8 +127,7 @@ async function cargarServidores() {
     `)
     .join("");
 
-  // Con un solo servidor (la web de un dispositivo, `bluejay.nodo`) no hay nada que
-  // elegir: los demás dominios se alcanzan por federación (búsqueda de @usuario@dominio).
+  // Con un solo servidor no hay nada que elegir.
   const unSolo = servidores.length === 1;
   selectDominio.hidden = unSolo;
   $('label[for="select-dominio"]').hidden = unSolo;
@@ -175,7 +169,7 @@ function mostrarControlesDeModo() {
   $("#session-user-name").textContent = hayUsuario() ? miHandle() : "";
 }
 
-// Modo abierto: elegir servidor y usuario (Entrega 1).
+// Modo abierto: elegir servidor y usuario.
 async function iniciarModoAbierto() {
   const servidores = await cargarServidores();
 
@@ -195,8 +189,6 @@ async function iniciarModoAbierto() {
   const usuarios = await cargarUsuarios(dominio);
 
   if (!usuarios.length) {
-    // Un servidor recién creado (sin semilla) no tiene usuarios: se recuerda el dominio
-    // para que "Nuevo usuario" sepa dónde crearlo.
     sesion = { dominio, username: null };
     throw new Error(
       `${dominio} todavía no tiene usuarios. Creá uno con "Nuevo usuario".`
@@ -265,7 +257,6 @@ async function crearUsuarioNuevo() {
     await cargarUsuarios(sesion.dominio);
     selectUsuario.value = username;
     await cambiarUsuario();
-    // Si la página arrancó sin usuarios, la actualización periódica todavía no corre.
     if (!intervaloActualizacion) iniciarActualizacionPeriodica();
 
   } catch (error) {
@@ -273,7 +264,7 @@ async function crearUsuarioNuevo() {
   }
 }
 
-// Modo con sesión (D29): pantalla de entrada o de registro en el servidor de esta web.
+// Modo con sesión: pantalla de entrada o de registro.
 function renderLogin(registrar = false) {
   composer.hidden = true;
   paginacion = null;
@@ -458,8 +449,7 @@ function botonCargarMas(hayMas) {
     : "";
 }
 
-// Dibuja una lista paginada (D28) y deja preparado "Cargar más": pide lo que va después
-// del cursor del último elemento, así que no salta ni repite aunque lleguen cosas nuevas.
+// Dibuja una lista con paginación.
 function listaPaginada(elementos, vacioMensaje, cargar) {
   paginacion = {
     cargar,
@@ -483,7 +473,7 @@ async function cargarMas() {
   if (!paginacion?.cursor) return;
   const actual = paginacion;
   const elementos = await actual.cargar(actual.cursor);
-  if (paginacion !== actual) return; // se cambió de pantalla mientras tanto
+  if (paginacion !== actual) return;
 
   $("#lista-paginada").insertAdjacentHTML("beforeend", elementos.map(elementoATarjeta).join(""));
   actual.cursor = elementos.at(-1)?.cursor ?? actual.cursor;
@@ -512,7 +502,7 @@ async function renderFeed() {
   );
 }
 
-// Líneas local y federada (D28).
+// Líneas local y federada.
 async function renderExplorar() {
   const vigente = empezarDibujo();
   composer.hidden = true;
@@ -689,7 +679,7 @@ function tarjetaDePersona(perfil) {
   `;
 }
 
-// Perfil de otra persona, con sus publicaciones según lo que este servidor conoce.
+// Perfil de otra persona.
 async function renderPersona() {
   const vigente = empezarDibujo();
   composer.hidden = true;
@@ -775,7 +765,7 @@ async function renderRequests() {
   `;
 }
 
-// --- Configuración: sesión, bloqueos y estado de los servidores (D14, D22, D23) ----
+// --- Configuración: sesión, bloqueos y estado de los servidores ----
 
 async function renderSettings() {
   const vigente = empezarDibujo();
@@ -953,7 +943,7 @@ async function navigate(section) {
 
   } catch (error) {
     if (error.estado === 401 && modo === "sesion") {
-      // La sesión venció (o la web se reinició): hay que volver a entrar.
+      // La sesión venció.
       sesion = { dominio: sesion.dominio, username: null };
       renderLogin();
       return;
@@ -962,7 +952,7 @@ async function navigate(section) {
   }
 }
 
-// Vuelve a pedir los datos de la pantalla abierta, sea cual sea en este momento.
+// Actualiza la pantalla abierta.
 async function actualizarPantalla() {
   if (SECCIONES_ACTUALIZABLES.includes(activeSection)) {
     await navigate(activeSection);
@@ -1001,7 +991,7 @@ textarea.addEventListener("input", () => {
     `${textarea.value.length}/500`;
 });
 
-// Selector de servidor y usuario (modo abierto).
+// Selector de servidor y usuario.
 selectDominio.addEventListener("change", () => {
   cambiarDominio().catch(error => notify(error.message));
 });
@@ -1014,7 +1004,7 @@ nuevoUsuarioBtn.addEventListener("click", () => {
   crearUsuarioNuevo().catch(error => notify(error.message));
 });
 
-// Acciones con un botón de la página: cada una se resuelve y vuelve a dibujar.
+// Ejecuta una acción y actualiza la pantalla.
 async function accion(promesa, mensaje) {
   try {
     await promesa;
@@ -1199,9 +1189,7 @@ document.addEventListener("keydown", event => {
   }
 });
 
-// La propagación entre servidores es asíncrona de verdad con Ray (docs/api.md,
-// "Conceptos"): hay que volver a pedir la línea en vez de suponer que ya está al día. Si
-// se pidieron más páginas con "Cargar más", no se refresca: se perdería lo cargado.
+// Actualiza la pantalla cada pocos segundos.
 function iniciarActualizacionPeriodica() {
   if (intervaloActualizacion) clearInterval(intervaloActualizacion);
 

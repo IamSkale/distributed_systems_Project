@@ -1,5 +1,4 @@
-"""Etapa K con actores de Ray reales: edición (D25), bloqueos (D26) y "directas" (D27)
-viajan por el transporte firmado y numerado igual que el resto de las actividades."""
+"""Edición, bloqueos y publicaciones directas entre servidores."""
 
 from __future__ import annotations
 
@@ -27,18 +26,15 @@ def test_editar_bloquear_y_directa(crear_servidores):
 
         await esperar_hasta(aceptado)
 
-        # Edición (D25).
         hola = await beta.llamar.remote("publicar", "beto", "Hola")
         await esperar_hasta(lambda: _igual(alpha, "ana", ["Hola"]))
         await beta.llamar.remote("editar", "beto", hola.uri, "Hola (editado)")
         await esperar_hasta(lambda: _igual(alpha, "ana", ["Hola (editado)"]))
 
-        # Directa (D27): solo a Caro, aunque Ana sigue a Beto.
         await beta.llamar.remote("publicar", "beto", "Psst @caro@gamma.local", "direct")
         await esperar_hasta(lambda: _igual(gamma, "caro", ["Psst @caro@gamma.local"]))
         assert await contenidos(alpha, "ana") == ["Hola (editado)"]
 
-        # Bloqueo (D26): Ana bloquea a Beto; beta corta el seguimiento de su lado.
         await alpha.llamar.remote("bloquear", "ana", "@beto@beta.local")
 
         async def beta_se_entero():

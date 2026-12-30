@@ -1,8 +1,4 @@
-"""Flujo 3: republicar contenido de un tercer servidor (docs/arquitectura.md, 4.3, D12).
-
-Caro (gamma) sigue a Ana (alpha) pero no a Beto (beta): cuando Ana republica una
-publicación de Beto, gamma no tiene el original y lo pide a beta con `obtener_objeto`.
-"""
+"""Republicación de contenido de un tercer servidor."""
 
 import asyncio
 
@@ -19,7 +15,6 @@ def test_republicar_resuelve_dependencia(crear_servidores):
         assert linea[0].republicacion is not None
         assert linea[0].republicacion.actor == "https://alpha.local/users/ana"
 
-        # Resuelto el original, gamma ya no espera nada.
         estado_gamma = await servidores["gamma.local"].estado.remote()
         assert estado_gamma["dependencias_pendientes"] == 0
 

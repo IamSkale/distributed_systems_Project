@@ -1,4 +1,4 @@
-"""`Almacen` (Etapa H, D20): SQLite sin Ray."""
+"""Pruebas del almacenamiento en SQLite."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def test_sobrevive_a_reabrir(tmp_path):
 def test_estado_y_entregas_son_una_transaccion(almacen):
     almacen.guardar("v1", [])
     invalida = entrega(2)
-    object.__setattr__(invalida, "destino", None)  # viola NOT NULL a mitad de la transacción
+    object.__setattr__(invalida, "destino", None)
     with pytest.raises(sqlite3.Error):
         almacen.guardar("v2", [entrega(1), invalida])
     assert almacen.leer_estado() == "v1"
@@ -60,7 +60,6 @@ def test_confirmar_es_idempotente_y_no_reutiliza_ids(almacen):
     almacen.confirmar([fila.id])
     assert almacen.outbox() == []
     almacen.guardar("v", [entrega(2)])
-    # El entregador descarta ids ya vistos: reutilizar uno perdería la entrega.
     assert almacen.outbox()[0].id > fila.id
 
 

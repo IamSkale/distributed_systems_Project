@@ -1,19 +1,4 @@
-"""Detector de fallos de los pares (Etapa I, D22).
-
-Cada servidor hace *ping* periódico, con *timeout*, a los servidores que conoce. No hay
-forma de distinguir un servidor caído de uno lento o de una red cortada (falacias 1 y 2,
-Conf. 1): el detector solo **sospecha**. Por eso tiene tres estados, como SWIM (Conf. 5):
-
-- **vivo**: respondió el último *ping*;
-- **sospechoso**: falló `fallos_sospecha` veces seguidas; se le sigue intentando entregar;
-- **caído**: falló `fallos_caida` veces seguidas; el entregador deja de gastar intentos.
-
-Cada respuesta trae la **encarnación** del par: cuántas veces arrancó (se persiste y sube en
-cada reinicio, D21). Una encarnación mayor es noticia más nueva que cualquier sospecha y
-significa que el par se reinició: conviene reconciliar con él (D23).
-
-Python puro (D2): el transporte hace los *pings* y le pasa los resultados.
-"""
+"""Detector de fallos: estima si los demás servidores están vivos, sospechosos o caídos."""
 
 from __future__ import annotations
 
@@ -29,17 +14,17 @@ class EstadoPar(StrEnum):
 
 
 class Evento(StrEnum):
-    CAYO = "cayo"  # pasó a caído
-    REVIVIO = "revivio"  # estaba caído y volvió a responder
-    REINICIO = "reinicio"  # respondió con una encarnación mayor
+    CAYO = "cayo"
+    REVIVIO = "revivio"
+    REINICIO = "reinicio"
 
 
 @dataclass(slots=True)
 class Par:
     estado: EstadoPar = EstadoPar.VIVO
     encarnacion: int | None = None
-    fallos: int = 0  # fallos seguidos
-    ultimo_contacto: float | None = None  # hora de pared de la última respuesta
+    fallos: int = 0
+    ultimo_contacto: float | None = None
 
 
 class DetectorFallos:
@@ -51,11 +36,8 @@ class DetectorFallos:
         self._pares: dict[str, Par] = {}
 
     def conocer(self, dominio: str) -> None:
-        """Empieza a vigilar a `dominio`. Hasta el primer *ping* se lo supone vivo."""
+        """Empieza a vigilar un servidor."""
         self._pares.setdefault(dominio, Par())
-
-    def pares(self) -> list[str]:
-        return sorted(self._pares)
 
     def estado(self, dominio: str) -> EstadoPar:
         par = self._pares.get(dominio)
@@ -74,7 +56,6 @@ class DetectorFallos:
         par.estado = EstadoPar.VIVO
         par.fallos = 0
         par.ultimo_contacto = ahora
-        # Una respuesta con una encarnación vieja (atrasada) no hace retroceder la nueva.
         par.encarnacion = max(encarnacion, par.encarnacion or 0)
         return evento
 
@@ -90,11 +71,8 @@ class DetectorFallos:
             return Evento.CAYO
         return None
 
-    def olvidar(self, dominio: str) -> None:
-        self._pares.pop(dominio, None)
-
     def volcar(self) -> list[dict[str, Any]]:
-        """Para la pantalla Configuración y las pruebas."""
+        """Estado de todos los servidores vigilados."""
         return [
             {"dominio": d, **asdict(p), "estado": str(p.estado)}
             for d, p in sorted(self._pares.items())

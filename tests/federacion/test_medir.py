@@ -1,8 +1,4 @@
-"""Los escenarios de `bluejay/medir.py` corren sobre actores de Ray y el informe se arma.
-
-Con `config_paciente` los intentos son en 0; 0,1; 0,3; 0,7; 1,5 y 3,1 s: con gamma
-offline 0,5 s, el próximo intento llega 0,2 s después de reconectar.
-"""
+"""Pruebas de las mediciones sobre actores de Ray."""
 
 import asyncio
 
@@ -25,11 +21,9 @@ def config():
 
 def test_escenarios_e_informe(crear_servidores, config):
     async def cuerpo():
-        # Un solo juego de servidores (el namespace es uno por prueba): al terminar la
-        # propagación las colas están vacías, así que la desconexión empieza de cero.
         servidores = crear_servidores(*DOMINIOS)
         await preparar(servidores)
-        propagacion = await medir_propagacion(servidores, 3, 4)  # cola de 5
+        propagacion = await medir_propagacion(servidores, 3, 4)
         desconexion = await medir_desconexion(servidores, 0.5, 2, config)
         return propagacion, desconexion
 
@@ -42,7 +36,6 @@ def test_escenarios_e_informe(crear_servidores, config):
     assert desconexion.llegaron == 2
     assert desconexion.dead_letters == desconexion.perdidas_esperadas == 0
     assert desconexion.esperada == pytest.approx(0.2)
-    # Medida con la hora de pared y la carga de la máquina: solo se exige que sea coherente.
     assert 0 < desconexion.convergencia < desconexion.esperada + 1.0
 
     texto = informe(propagacion, [desconexion], config, "uv run python -m bluejay.medir")

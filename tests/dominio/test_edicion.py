@@ -1,4 +1,4 @@
-"""Edición de publicaciones (Etapa K, D25), sin Ray."""
+"""Pruebas de edición de publicaciones."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ def test_editar_no_cambia_el_orden_ni_duplica(red, ana_sigue_a_beto):
     vieja = red.hacer("beta.local", beta.publicar("beto", "Primera"))
     red.hacer("beta.local", beta.publicar("beto", "Segunda"))
     red.hacer("beta.local", beta.editar("beto", vieja.uri, "Primera (editada)"))
-    # Se ordena por la hora de publicación, no por la de edición (D9).
     assert contenidos(alpha.linea_inicio("ana")) == ["Segunda", "Primera (editada)"]
 
 
@@ -57,8 +56,6 @@ def test_un_update_de_otro_actor_es_invalido(red, ana_sigue_a_beto):
 
 
 def test_una_edicion_vieja_no_pisa_a_la_nueva(red, ana_sigue_a_beto):
-    """Las ediciones pueden llegar desordenadas (otro transporte, reconciliación): gana la
-    versión mayor, sin mirar relojes (D25, Conf. 6)."""
     alpha, beta = ana_sigue_a_beto
     hola = red.hacer("beta.local", beta.publicar("beto", "v1"))
     v2 = beta.editar("beto", hola.uri, "v2")
@@ -69,20 +66,18 @@ def test_una_edicion_vieja_no_pisa_a_la_nueva(red, ana_sigue_a_beto):
 
 
 def test_el_tombstone_gana_sobre_la_edicion(red, ana_sigue_a_beto):
-    """Caso límite de `plan.md` 10.4: edición y eliminación concurrentes."""
     alpha, beta = ana_sigue_a_beto
     hola = red.hacer("beta.local", beta.publicar("beto", "Hola"))
     update = beta.editar("beto", hola.uri, "Editada").entregas[0].actividad
     red.hacer("beta.local", beta.eliminar("beto", hola.uri))
-    alpha.procesar(update, "beta.local")  # llega tarde, después del Delete
+    alpha.procesar(update, "beta.local")
     assert alpha.linea_inicio("ana") == []
     assert hola.uri not in alpha._publicaciones
 
 
 def test_un_update_sin_original_vale_como_create(red, ana_sigue_a_beto):
-    """Si el `Create` se perdió (dead letter), la edición trae el `Note` entero."""
     alpha, beta = ana_sigue_a_beto
-    hola = beta.publicar("beto", "Hola")  # el Create no se entrega
+    hola = beta.publicar("beto", "Hola")
     update = beta.editar("beto", hola.valor.uri, "Hola (editada)").entregas[0].actividad
     alpha.procesar(update, "beta.local")
     assert contenidos(alpha.linea_inicio("ana")) == ["Hola (editada)"]
@@ -98,7 +93,6 @@ def test_una_edicion_no_cambia_la_visibilidad(red, ana_sigue_a_beto):
 
 
 def test_la_edicion_llega_a_quien_pidio_el_original(red, ana_sigue_a_beto):
-    """Gamma obtuvo el original por *pull* (D12): también recibe la edición."""
     alpha, beta = ana_sigue_a_beto
     gamma = red["gamma.local"]
     red.hacer("gamma.local", gamma.seguir("caro", "@ana@alpha.local"))

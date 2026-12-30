@@ -1,8 +1,4 @@
-"""G.3: la web de un dispositivo (`BackendRay` en modo conexión) sobre el clúster simulado.
-
-Cada servidor vive en su nodo (D19) y ya fue creado, como lo deja `bluejay.nodo`; la web
-solo lo resuelve por nombre (D16) y atiende a su dominio. Lo remoto llega por federación.
-"""
+"""Pruebas de la web de un solo servidor en el clúster."""
 
 from __future__ import annotations
 
@@ -46,7 +42,6 @@ def web_alpha(backend_alpha):
 def test_atiende_solo_su_dominio(web_alpha):
     assert web_alpha.get("/api/servidores").json() == [{"dominio": "alpha.local", "online": True}]
     assert web_alpha.get("/api/alpha.local/usuarios").json() == []
-    # beta existe en el clúster, pero esta web no lo atiende: se llega a él por federación.
     assert web_alpha.get("/api/beta.local/usuarios").status_code == 404
 
 
@@ -64,8 +59,6 @@ def test_federa_con_otro_nodo_y_resuelve_nombres_remotos(web_alpha, servidores):
     )
     assert seguir.status_code == 200, seguir.text
 
-    # El nombre de Beto no está en alpha: la web lo pide a beta (`obtener_actor`), que
-    # resuelve por nombre en el GCS porque no es uno de sus dominios.
     def beto_con_nombre() -> bool:
         siguiendo = web_alpha.get("/api/alpha.local/usuarios/ana/siguiendo").json()
         return siguiendo == [
@@ -91,13 +84,10 @@ def test_dominio_sin_servidor(servidores, namespace, config):
 def test_cerrar_no_destruye_los_servidores(servidores, namespace, config):
     backend = BackendRay(("alpha.local",), namespace, config, conectar=True)
     asyncio.run(backend.cerrar())
-    # Son del nodo, no de la web: siguen respondiendo después de cerrarla.
     assert ray.get(servidores["alpha.local"].ping.remote(), timeout=5)
 
 
 def test_semilla_por_dominio_en_su_nodo(backend_alpha, servidores):
-    """G.5: `bluejay.nodo --semilla` siembra solo su dominio, y volver a arrancar no
-    duplica nada (el servidor `detached` sigue vivo entre ejecuciones)."""
     assert asyncio.run(sembrar_dominio(backend_alpha, "alpha.local"))
     assert not asyncio.run(sembrar_dominio(backend_alpha, "alpha.local"))
 

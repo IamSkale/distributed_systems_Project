@@ -1,8 +1,4 @@
-"""Etapa J (D24): firmas Ed25519 entre servidores, con actores de Ray reales.
-
-El remitente de un `inbox` es un parámetro que declara quien llama: sin firmas, cualquier
-proceso del clúster podría hacerse pasar por otro servidor (falacia 4, Conf. 1).
-"""
+"""Pruebas de las firmas entre servidores."""
 
 from __future__ import annotations
 
@@ -49,7 +45,6 @@ def test_actividad_sin_firma_o_con_firma_falsa(crear_servidores):
         with pytest.raises(ActividadInvalida, match="firmada"):
             await alpha.inbox.remote(create, "beta.local", 2, None)
 
-        # Un impostor firma con su propia clave y dice ser beta.
         impostor = Firmante(generar_clave())
         firma = impostor.firmar(canonico(create, "beta.local", "alpha.local", 2))
         with pytest.raises(ActividadInvalida, match="Firma inválida"):
@@ -61,13 +56,9 @@ def test_actividad_sin_firma_o_con_firma_falsa(crear_servidores):
 
 
 def test_firma_alterada_en_el_camino(crear_servidores):
-    """Con la clave de beta en caché: cambiar el contenido, el destino o el número invalida
-    la firma."""
-
     async def cuerpo():
         alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
         create = create_de_beto()
-        # Se firma como lo haría beta, pero para otro destino: alpha no la acepta.
         clave_beta_falsa = Firmante(generar_clave())
         firma_otro_destino = clave_beta_falsa.firmar(
             canonico(create, "beta.local", "gamma.local", 2)
@@ -75,7 +66,6 @@ def test_firma_alterada_en_el_camino(crear_servidores):
         with pytest.raises(ActividadInvalida):
             await alpha.inbox.remote(create, "beta.local", 2, firma_otro_destino)
 
-        # Lo legítimo sigue funcionando.
         nueva = await beta.llamar.remote("publicar", "beto", "Esta sí")
 
         async def llega():
@@ -87,9 +77,6 @@ def test_firma_alterada_en_el_camino(crear_servidores):
 
 
 def test_rotacion_de_clave(crear_servidores):
-    """Beta cambia de clave. Alpha la tiene en caché, la verificación falla, pide la nueva
-    una vez y sigue aceptando a beta (D24)."""
-
     async def cuerpo():
         alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
         vieja = await beta.clave_publica.remote()
@@ -108,8 +95,6 @@ def test_rotacion_de_clave(crear_servidores):
 
 
 def test_los_seguidores_de_ana_no_cambian_por_un_impostor(crear_servidores):
-    """Un `Undo(Follow)` falso no puede cortar el seguimiento de Ana a Beto."""
-
     async def cuerpo():
         alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
         follow = {

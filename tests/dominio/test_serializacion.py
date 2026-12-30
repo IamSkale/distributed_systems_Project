@@ -1,4 +1,4 @@
-"""Ida y vuelta del estado del núcleo por JSON (Etapa H, D20), sin Ray."""
+"""Pruebas de guardar y cargar el estado de un servidor."""
 
 from __future__ import annotations
 
@@ -19,23 +19,22 @@ def ida_y_vuelta(servidor: ServidorBlueJay) -> ServidorBlueJay:
 
 @pytest.fixture
 def red_con_todo(red):
-    """Un estado que usa todas las estructuras del núcleo."""
+    """Estado que usa todas las estructuras del servidor."""
     alpha, beta, gamma = red["alpha.local"], red["beta.local"], red["gamma.local"]
     alpha.registrar_usuario("dani", "Dani", protegida=True)
     red.hacer("alpha.local", alpha.seguir("ana", "@beto@beta.local"))
     red.hacer("gamma.local", gamma.seguir("caro", "@ana@alpha.local"))
-    red.hacer("alpha.local", alpha.seguir("ana", "@dani@alpha.local"))  # queda pendiente
+    red.hacer("alpha.local", alpha.seguir("ana", "@dani@alpha.local"))
     hola = red.hacer("beta.local", beta.publicar("beto", "Hola 👋"))
     red.hacer("beta.local", beta.publicar("beto", "Privada", "followers"))
     borrada = red.hacer("beta.local", beta.publicar("beto", "Se borra"))
     red.hacer("beta.local", beta.eliminar("beto", borrada.uri))
     red.hacer("alpha.local", alpha.republicar("ana", hola.uri))
     red.hacer("alpha.local", alpha.dar_me_gusta("ana", hola.uri))
-    red.hacer("beta.local", beta.editar("beto", hola.uri, "Hola editado 👋"))  # D25
-    red.hacer("beta.local", beta.publicar("beto", "Para @ana@alpha.local", "direct"))  # D27
-    red.hacer("gamma.local", gamma.bloquear("caro", "@beto@beta.local"))  # D26
+    red.hacer("beta.local", beta.editar("beto", hola.uri, "Hola editado 👋"))
+    red.hacer("beta.local", beta.publicar("beto", "Para @ana@alpha.local", "direct"))
+    red.hacer("gamma.local", gamma.bloquear("caro", "@beto@beta.local"))
     alpha.guardar_actor_remoto(beta.servir_actor("https://beta.local/users/beto"), "beta.local")
-    # Una republicación que espera a su original (D12): beta no responde.
     otra = red.hacer("beta.local", beta.publicar("beto", "Otra"))
     red.desconectar("beta.local")
     red.hacer("alpha.local", alpha.republicar("ana", otra.uri))
@@ -46,7 +45,6 @@ def red_con_todo(red):
 def test_ida_y_vuelta_conserva_todo(red_con_todo):
     for servidor in red_con_todo.servidores.values():
         copia = ida_y_vuelta(servidor)
-        # Se comparan todos los atributos: si se agrega uno y no se serializa, falla aquí.
         for nombre, valor in vars(servidor).items():
             if nombre == "_inicio":
                 continue
@@ -57,7 +55,6 @@ def test_ida_y_vuelta_conserva_todo(red_con_todo):
 
 
 def test_el_escenario_usa_todas_las_estructuras(red_con_todo):
-    """Sin esto, la prueba anterior podría pasar comparando colecciones vacías."""
     usadas = {
         nombre
         for servidor in red_con_todo.servidores.values()
@@ -76,8 +73,7 @@ def test_restaurado_sigue_deduplicando_y_respeta_tombstones(red):
     red.hacer("beta.local", beta.eliminar("beto", resultado.valor.uri))
 
     copia = ida_y_vuelta(alpha)
-    copia.procesar(create, "beta.local")  # el mismo Create, otra vez (D7)
-    # Con otro ID, la deduplicación no lo cubre: lo frena el tombstone (D13).
+    copia.procesar(create, "beta.local")
     copia.procesar(act.crear_create(resultado.valor) | {"id": create["id"] + "x"}, "beta.local")
 
     assert copia.linea_inicio("ana") == []

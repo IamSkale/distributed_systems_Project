@@ -1,7 +1,4 @@
-"""Etapa H: se apaga un dispositivo con entregas pendientes y vuelve al clúster (D21).
-
-Usa un nodo propio (`epsilon.local`) para no tocar los que comparten las demás pruebas.
-"""
+"""Recuperación de un dispositivo que se apaga y vuelve."""
 
 from __future__ import annotations
 
@@ -24,7 +21,7 @@ def config(tmp_path):
 
 @pytest.fixture
 def dispositivo(cluster):
-    """Enciende y apaga el dispositivo de epsilon."""
+    """Enciende y apaga un nodo del clúster."""
 
     class Dispositivo:
         nodo = None
@@ -34,7 +31,7 @@ def dispositivo(cluster):
             cluster.wait_for_nodes()
 
         def apagar(self) -> None:
-            cluster.remove_node(self.nodo, allow_graceful=False)  # crash, no apagado ordenado
+            cluster.remove_node(self.nodo, allow_graceful=False)
             self.nodo = None
 
     dispositivo = Dispositivo()
@@ -51,7 +48,7 @@ def esperar(condicion, timeout: float = 60.0) -> None:
             if condicion():
                 return
         except (ray.exceptions.RayActorError, ray.exceptions.GetTimeoutError):
-            pass  # el nodo todavía no volvió
+            pass
         assert time.monotonic() < limite, f"la condición no se cumplió en {timeout}s"
         time.sleep(0.1)
 
@@ -74,23 +71,20 @@ def test_el_dispositivo_vuelve_con_su_estado_y_converge(
     llamar(alpha, "seguir", "ana", "@eva@epsilon.local")
     esperar(lambda: llamar(alpha, "siguiendo", "ana"))
 
-    ray.get(epsilon.set_online.remote(False))  # deja las entregas sin salir del dispositivo
+    ray.get(epsilon.set_online.remote(False))
     for contenido in ("Uno", "Dos"):
         llamar(epsilon, "publicar", "eva", contenido)
 
     dispositivo.apagar()
-    # El resto del sistema sigue funcionando sin ese dispositivo.
     llamar(alpha, "publicar", "ana", "Sigo aquí")
     assert inicio_de_ana() == ["Sigo aquí"]
 
     dispositivo.encender()
-    # Nadie vuelve a ejecutar `bluejay.nodo`: Ray reinicia los actores en su dispositivo.
     esperar(lambda: len(inicio_de_ana()) == 3)
     assert sorted(inicio_de_ana()) == ["Dos", "Sigo aquí", "Uno"]
     assert ray.get(epsilon.encarnacion.remote()) == 2
     assert [u["handle"] for u in llamar(epsilon, "usuarios")] == ["@eva@epsilon.local"]
     assert ray.get(epsilon.nodo.remote()) == dispositivo.nodo.node_id
 
-    # Reabrir la web del dispositivo recupera el mismo servidor.
     otra_vez = levantar_servidores((EPSILON,), config, namespace, multinodo=True)[EPSILON]
     assert otra_vez._actor_id == epsilon._actor_id

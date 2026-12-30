@@ -1,4 +1,4 @@
-"""Flujo 7 (parte A): la cola acotada por destino manda a dead letter con "cola llena" (D6)."""
+"""Descarte de entregas cuando la cola está llena."""
 
 import asyncio
 
@@ -15,17 +15,12 @@ def test_cola_llena_va_a_dead_letter(crear_servidores, config):
         await beta.llamar.remote("seguir", "caro", "@beto@alpha.local")
 
         async def alpha_acepto_y_entrego_el_accept():
-            # Es alpha (servidor de beto) quien decide los destinos al publicar. Además,
-            # el Accept de ese Follow tiene que haber salido de la cola alpha -> beta antes
-            # de pausarla: si no, ocuparía un lugar y la cuenta de abajo no cerraría.
             seguidores = await alpha.llamar.remote("seguidores", "beto")
             transporte = await alpha.transporte.remote()
             return len(seguidores) == 1 and transporte["pendientes"] == []
 
         await esperar_hasta(alpha_acepto_y_entrego_el_accept)
 
-        # Alpha se desconecta: su propio entregador se pausa (D14), pero "publicar" sigue
-        # funcionando porque es una operación local.
         await alpha.set_online.remote(False)
 
         total = config.tamano_cola + 2

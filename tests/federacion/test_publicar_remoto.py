@@ -1,4 +1,4 @@
-"""Flujo 1: publicar y llegar a un seguidor remoto (docs/arquitectura.md, 4.1)."""
+"""Una publicación llega a un seguidor remoto."""
 
 import asyncio
 
@@ -15,8 +15,6 @@ def test_publicar_llega_a_seguidor_remoto(crear_servidores):
         await alpha.llamar.remote("seguir", "ana", "@beto@beta.local")
 
         async def beta_acepto_el_follow():
-            # El Follow tiene que llegar y procesarse en beta: es beta quien decide a
-            # quién hacer fan-out al publicar, no el estado local (sincrónico) de alpha.
             seguidores = await beta.llamar.remote("seguidores", "beto")
             return len(seguidores) == 1
 

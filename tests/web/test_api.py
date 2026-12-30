@@ -1,4 +1,4 @@
-"""API web sobre `BackendLocal` (núcleos en el mismo proceso, sin Ray)."""
+"""Pruebas de la API web en memoria."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +10,7 @@ ANA = "https://alpha.local/users/ana"
 
 @pytest.fixture
 def api():
-    with TestClient(crear_app()) as cliente:  # `with` ejecuta la semilla (lifespan)
+    with TestClient(crear_app()) as cliente:
         yield cliente
 
 
@@ -36,8 +36,6 @@ def buscar(elementos, contenido):
 
 def test_inicio_de_ana_con_la_semilla(api):
     inicio = api.get("/api/alpha.local/usuarios/ana/inicio").json()
-    # "Hola" llegó primero como publicación de Beto: aunque Ana la republique después,
-    # aparece una sola vez y con el primer motivo (D10), en su lugar cronológico (D9).
     assert [e["contenido"] for e in inicio] == [
         "Probando Blue Jay desde alpha",
         "Esto solo lo ven mis seguidores",
@@ -66,7 +64,7 @@ def test_caro_ve_la_republicacion_en_gamma(api):
         "Hola desde beta 👋",
         "Probando Blue Jay desde alpha",
     ]
-    assert inicio[0]["autor"]["nombre"] == "Beto"  # pedido a beta (obtener_actor)
+    assert inicio[0]["autor"]["nombre"] == "Beto"
 
 
 def test_perfil_remoto_filtrado_por_observador(api):
@@ -115,7 +113,6 @@ def test_dar_me_gusta_alterna_y_es_por_servidor(api):
     con_like = buscar(api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋")
     assert con_like["likes"] == {"cantidad": 1, "le_gusta": True}
 
-    # dani no le dio me gusta: ve la cantidad, pero `le_gusta` es para él, no para ana.
     dani_ve = buscar(
         api.get(
             "/api/alpha.local/perfiles/@beto@beta.local/publicaciones",
@@ -125,7 +122,6 @@ def test_dar_me_gusta_alterna_y_es_por_servidor(api):
     )
     assert dani_ve["likes"] == {"cantidad": 1, "le_gusta": False}
 
-    # No se federó: en gamma (que también conoce esta publicación) el contador es propio.
     assert buscar(api.get("/api/gamma.local/usuarios/caro/inicio").json(), "Hola desde beta 👋")[
         "likes"
     ] == {"cantidad": 0, "le_gusta": False}
@@ -174,7 +170,6 @@ def test_registrar_usuario(api):
 
 
 def test_desconectar_retener_y_converger(api):
-    """D14: gamma desconectado, Ana publica, gamma vuelve y Caro la ve."""
     assert api.put("/api/servidores/gamma.local/conexion", json={"online": False}).json() == {
         "dominio": "gamma.local",
         "online": False,
@@ -182,7 +177,6 @@ def test_desconectar_retener_y_converger(api):
     api.post("/api/alpha.local/usuarios/ana/publicaciones", json={"texto": "mientras tanto"})
     alpha = api.get("/api/servidores/alpha.local").json()
     assert [(p["destino"], p["tipo"]) for p in alpha["pendientes"]] == [("gamma.local", "Create")]
-    # Las operaciones locales de gamma siguen funcionando.
     assert "mientras tanto" not in contenidos(api.get("/api/gamma.local/usuarios/caro/inicio"))
 
     api.put("/api/servidores/gamma.local/conexion", json={"online": True})

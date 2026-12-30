@@ -1,4 +1,4 @@
-"""Bloqueos (Etapa K, D26), sin Ray."""
+"""Pruebas de bloqueos."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def contenidos(linea):
 
 @pytest.fixture
 def se_siguen(red):
-    """Ana y Beto se siguen mutuamente; Beto publica algo."""
+    """Ana y Beto se siguen mutuamente."""
     alpha, beta = red["alpha.local"], red["beta.local"]
     red.hacer("alpha.local", alpha.seguir("ana", "@beto@beta.local"))
     red.hacer("beta.local", beta.seguir("beto", "@ana@alpha.local"))
@@ -41,7 +41,6 @@ def test_lo_del_bloqueado_desaparece_y_no_vuelve(red, se_siguen):
     red.hacer("alpha.local", alpha.bloquear("ana", "@beto@beta.local"))
     assert contenidos(alpha.linea_inicio("ana")) == ["Hola desde alpha"]
     assert contenidos(beta.linea_inicio("beto")) == ["Hola desde beta"]
-    # Ninguno de los dos puede volver a seguir al otro.
     with pytest.raises(ErrorOperacion):
         alpha.seguir("ana", "@beto@beta.local")
     with pytest.raises(ErrorOperacion):
@@ -58,18 +57,14 @@ def test_el_perfil_queda_oculto_en_los_dos_sentidos(red, se_siguen):
 
 
 def test_un_follow_del_bloqueado_se_rechaza(red):
-    """Si el `Follow` llega igual (el bloqueado no se enteró todavía), se responde `Reject`."""
     alpha = red["alpha.local"]
     red.hacer("alpha.local", alpha.bloquear("ana", "@beto@beta.local"))
-    # Beta ya sabe del bloqueo y no dejaría a Beto seguirla: el `Follow` se arma a mano.
     respuesta = alpha.procesar(act.crear_follow(BETO, ANA), "beta.local")
     assert [e.actividad["type"] for e in respuesta] == ["Reject"]
     assert alpha.seguidores("ana") == []
 
 
 def test_republicacion_de_un_bloqueado_no_se_muestra(red):
-    """Caro sigue a Ana y a Beto; Beto republica algo de Ana. Si Caro bloquea a Beto, no
-    ve lo que él trae, pero sí lo de Ana, a quien sigue."""
     alpha, beta, gamma = red["alpha.local"], red["beta.local"], red["gamma.local"]
     red.hacer("gamma.local", gamma.seguir("caro", "@beto@beta.local"))
     red.hacer("beta.local", beta.seguir("beto", "@ana@alpha.local"))
@@ -88,7 +83,7 @@ def test_desbloquear_no_restaura_los_seguimientos(red, se_siguen):
     assert alpha.bloqueados("ana") == []
     assert beta.perfil("@ana@alpha.local", "beto")["te_bloquea"] is False
     assert alpha.siguiendo("ana") == []
-    red.hacer("alpha.local", alpha.seguir("ana", "@beto@beta.local"))  # ya se puede
+    red.hacer("alpha.local", alpha.seguir("ana", "@beto@beta.local"))
     assert alpha.siguiendo("ana") == [BETO]
 
 
@@ -99,7 +94,7 @@ def test_bloquear_a_un_usuario_local(red):
     alpha.publicar("ana", "Hola")
     assert len(alpha.linea_inicio("dani")) == 1
     resultado = alpha.bloquear("ana", "@dani@alpha.local")
-    assert resultado.entregas == []  # local: no viaja nada
+    assert resultado.entregas == []
     assert alpha.linea_inicio("dani") == [] and alpha.seguidores("ana") == []
 
 

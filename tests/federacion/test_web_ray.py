@@ -1,5 +1,4 @@
-"""La API web sobre `BackendRay` (`BLUEJAY_BACKEND=ray`): la misma semilla que con
-`BackendLocal`, pero propagada por los `EntregadorActor` (D4)."""
+"""Pruebas de la API web sobre Ray."""
 
 import asyncio
 import time
@@ -15,7 +14,7 @@ from bluejay.web.backend import BackendRay
 def api(namespace, config):
     backend = BackendRay(namespace=namespace, config=config)
     try:
-        with TestClient(crear_app(backend)) as cliente:  # `with` ejecuta la semilla
+        with TestClient(crear_app(backend)) as cliente:
             yield cliente
     finally:
         asyncio.run(backend.cerrar())
@@ -43,8 +42,6 @@ def test_semilla_sobre_ray(api):
         "/api/alpha.local/usuarios/ana/inicio",
         ["Probando Blue Jay desde alpha", "Esto solo lo ven mis seguidores", "Hola desde beta 👋"],
     )
-    # Caro sigue a Ana, no a Beto: ve la republicación (gamma pidió el original, D12) y
-    # la publicación de Ana, pero no la de "solo seguidores" de Beto.
     inicio_caro = esperar_contenidos(
         api,
         "/api/gamma.local/usuarios/caro/inicio",

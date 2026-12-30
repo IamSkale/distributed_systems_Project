@@ -1,20 +1,4 @@
-"""Actividades: el contrato entre servidores (docs/arquitectura.md, sección 5).
-
-Los servidores solo se comunican con actividades: diccionarios con la forma de un
-subconjunto de ActivityPub. Este módulo las construye a partir de los modelos y valida
-las que llegan de otros servidores.
-
-Reglas del contrato:
-- Solo tipos simples (str, dict): la misma actividad viaja por Ray ahora y como JSON
-  por HTTP después, sin cambios (D2). Las fechas van como texto ISO 8601 en UTC.
-- Todo `id` es único y es la base de la deduplicación (Conf. 4, D7).
-- Compatibilidad hacia adelante: al validar se ignoran los campos desconocidos y se
-  devuelve una copia normalizada solo con los conocidos (Conf. 4).
-- Coherencia del remitente: el `actor` y el `id` deben pertenecer al dominio del servidor
-  que entrega la actividad. No es autenticación, solo coherencia (D15).
-- Lo que no cumple el contrato lanza `ActividadInvalida`. Reintentarla no la arreglaría:
-  es una *poison pill* y va directo a *dead letter* (Conf. 4, D6).
-"""
+"""Actividades que intercambian los servidores: construcción, validación y conversión."""
 
 from __future__ import annotations
 
@@ -37,19 +21,19 @@ Actividad = dict[str, Any]
 
 
 class ActividadInvalida(ValueError):
-    """La actividad no cumple el contrato. No se reintenta (D6)."""
+    """La actividad no cumple el formato esperado."""
 
 
 class Tipo(StrEnum):
     CREATE = "Create"
-    UPDATE = "Update"  # edición de una publicación (D25) o cambio de perfil
+    UPDATE = "Update"
     DELETE = "Delete"
     ANNOUNCE = "Announce"
     UNDO = "Undo"
     FOLLOW = "Follow"
     ACCEPT = "Accept"
     REJECT = "Reject"
-    BLOCK = "Block"  # D26
+    BLOCK = "Block"
 
 
 NOTE = "Note"
@@ -62,14 +46,14 @@ TIPOS_DESHACIBLES = {Tipo.FOLLOW, Tipo.ANNOUNCE, Tipo.BLOCK}
 
 
 def fecha_a_texto(valor: datetime) -> str:
-    """`datetime` con zona -> `2026-11-20T15:04:05.123456Z`."""
+    """Convierte una fecha a texto ISO 8601 en UTC."""
     if valor.tzinfo is None:
         raise ValueError(f"La fecha debe tener zona horaria: {valor!r}")
     return valor.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def texto_a_fecha(texto: str) -> datetime:
-    """Inversa de `fecha_a_texto`. Rechaza fechas sin zona horaria."""
+    """Convierte texto ISO 8601 a fecha."""
     try:
         valor = datetime.fromisoformat(texto)
     except (TypeError, ValueError) as error:
@@ -83,15 +67,12 @@ def texto_a_fecha(texto: str) -> datetime:
 
 
 def _resumen(actividad: Actividad) -> Actividad:
-    """Copia mínima de una actividad para incrustarla en `Accept`, `Reject` o `Undo`."""
+    """Copia mínima de una actividad para incrustarla en otra."""
     return {k: actividad[k] for k in ("id", "type", "actor", "object")}
 
 
 def note(publicacion: Publicacion) -> dict[str, Any]:
-    """Objeto `Note` de una publicación. También es la respuesta de `obtener_objeto` (D12).
-
-    `version` ordena las ediciones (D25); `mentions` es la audiencia de una "directa" (D27).
-    """
+    """Representa una publicación como objeto `Note`."""
     objeto: dict[str, Any] = {
         "id": publicacion.uri,
         "type": NOTE,
@@ -108,21 +89,18 @@ def note(publicacion: Publicacion) -> dict[str, Any]:
 
 
 def tombstone(uri_publicacion: str) -> dict[str, str]:
-    """Respuesta de `obtener_objeto` para una publicación eliminada (D13).
-
-    Equivale al `410 Gone` de ActivityPub: quien la pide sabe que no debe seguir esperando.
-    """
+    """Representa una publicación eliminada."""
     return {"id": uri_publicacion, "type": TOMBSTONE}
 
 
 def persona(usuario: Usuario) -> dict[str, Any]:
-    """Objeto `Person` de un usuario local: la respuesta de `obtener_actor`."""
+    """Representa un usuario local como objeto `Person`."""
     return {
         "id": usuario.uri,
         "type": PERSON,
         "preferredUsername": usuario.username,
         "name": usuario.nombre,
-        "manuallyApprovesFollowers": usuario.protegida,  # cuenta protegida
+        "manuallyApprovesFollowers": usuario.protegida,
     }
 
 
@@ -137,7 +115,7 @@ def crear_create(publicacion: Publicacion) -> Actividad:
 
 
 def crear_update(publicacion: Publicacion) -> Actividad:
-    """Edición de una publicación (D25): lleva el `Note` completo con su versión nueva."""
+    """Edición de una publicación."""
     return {
         "id": uri_actividad(publicacion.dominio_origen),
         "type": str(Tipo.UPDATE),
@@ -147,7 +125,7 @@ def crear_update(publicacion: Publicacion) -> Actividad:
 
 
 def crear_update_persona(usuario: Usuario) -> Actividad:
-    """Cambio de perfil (nombre, cuenta protegida): refresca las cachés remotas (K.5)."""
+    """Cambio de perfil de un usuario."""
     return {
         "id": uri_actividad(usuario.dominio),
         "type": str(Tipo.UPDATE),
@@ -157,7 +135,7 @@ def crear_update_persona(usuario: Usuario) -> Actividad:
 
 
 def crear_block(actor: str, bloqueado: str) -> Actividad:
-    """`actor` bloquea a `bloqueado` (D26). Va solo al servidor del bloqueado."""
+    """Bloqueo de un usuario."""
     return {
         "id": uri_actividad(dominio_de(actor)),
         "type": str(Tipo.BLOCK),
@@ -176,7 +154,7 @@ def crear_delete(actor: str, uri_publicacion: str) -> Actividad:
 
 
 def crear_announce(republicacion: Republicacion) -> Actividad:
-    """El `id` del `Announce` es la URI de la republicación."""
+    """Republicación de una publicación."""
     return {
         "id": republicacion.uri,
         "type": str(Tipo.ANNOUNCE),
@@ -187,7 +165,7 @@ def crear_announce(republicacion: Republicacion) -> Actividad:
 
 
 def crear_follow(seguidor: str, seguido: str) -> Actividad:
-    """El `id` resultante se guarda en `Seguimiento.actividad`."""
+    """Solicitud de seguimiento."""
     return {
         "id": uri_actividad(dominio_de(seguidor)),
         "type": str(Tipo.FOLLOW),
@@ -197,12 +175,12 @@ def crear_follow(seguidor: str, seguido: str) -> Actividad:
 
 
 def crear_accept(follow: Actividad) -> Actividad:
-    """Lo envía el seguido: acepta el `Follow` incrustado."""
+    """Acepta una solicitud de seguimiento."""
     return _respuesta_a_follow(Tipo.ACCEPT, follow)
 
 
 def crear_reject(follow: Actividad) -> Actividad:
-    """Lo envía el seguido: rechaza el `Follow` incrustado."""
+    """Rechaza una solicitud de seguimiento."""
     return _respuesta_a_follow(Tipo.REJECT, follow)
 
 
@@ -217,8 +195,7 @@ def _respuesta_a_follow(tipo: Tipo, follow: Actividad) -> Actividad:
 
 
 def crear_undo(actividad: Actividad) -> Actividad:
-    """Deshace un `Follow` (dejar de seguir), un `Announce` (deshacer republicación) o un
-    `Block` (desbloquear)."""
+    """Deshace un seguimiento, una republicación o un bloqueo."""
     if actividad["type"] not in TIPOS_DESHACIBLES:
         raise ValueError(f"No se puede deshacer una actividad {actividad['type']!r}")
     actor = actividad["actor"]
@@ -259,7 +236,7 @@ def _uri_actor(contenedor: dict[str, Any], campo: str) -> str:
 
 
 def _fecha(contenedor: dict[str, Any], campo: str) -> str:
-    """Valida la fecha y la devuelve normalizada a UTC."""
+    """Valida la fecha y la normaliza a UTC."""
     return fecha_a_texto(texto_a_fecha(_texto(contenedor, campo)))
 
 
@@ -276,7 +253,7 @@ def _exigir_mismo_dominio(uri: str, dominio: str, que: str) -> None:
 
 
 def validar_note(objeto: Any, dominio_origen: str) -> dict[str, Any]:
-    """Valida un `Note` recibido de `dominio_origen` (en un `Create` o en `obtener_objeto`)."""
+    """Valida una publicación recibida de otro servidor."""
     if not isinstance(objeto, dict) or objeto.get("type") != NOTE:
         raise ActividadInvalida("Se esperaba un objeto de tipo 'Note'")
     uri = _uri(objeto, "id")
@@ -294,7 +271,6 @@ def validar_note(objeto: Any, dominio_origen: str) -> dict[str, Any]:
     if not isinstance(menciones, list):
         raise ActividadInvalida("El campo 'mentions' debe ser una lista")
     menciones = [_uri_actor({"mention": m}, "mention") for m in menciones]
-    # Sin `version`, es la primera (compatibilidad con la Entrega 1, Conf. 4).
     version = objeto.get("version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise ActividadInvalida(f"Versión inválida: {version!r}")
@@ -314,7 +290,7 @@ def validar_note(objeto: Any, dominio_origen: str) -> dict[str, Any]:
 
 
 def validar_objeto(objeto: Any, dominio_origen: str) -> dict[str, Any]:
-    """Valida la respuesta de `obtener_objeto`: un `Note` o un `Tombstone` (D12, D13)."""
+    """Valida una publicación o la marca de su eliminación."""
     if isinstance(objeto, dict) and objeto.get("type") == TOMBSTONE:
         uri = _uri(objeto, "id")
         _exigir_mismo_dominio(uri, dominio_origen, "La publicación")
@@ -323,7 +299,7 @@ def validar_objeto(objeto: Any, dominio_origen: str) -> dict[str, Any]:
 
 
 def validar_persona(objeto: Any, dominio_origen: str) -> dict[str, Any]:
-    """Valida la respuesta de `obtener_actor`."""
+    """Valida los datos de un actor remoto."""
     if not isinstance(objeto, dict) or objeto.get("type") != PERSON:
         raise ActividadInvalida("Se esperaba un objeto de tipo 'Person'")
     uri = _uri_actor(objeto, "id")
@@ -348,7 +324,7 @@ def _validar_create(actividad: Actividad, base: Actividad) -> Actividad:
 
 
 def _validar_update(actividad: Actividad, base: Actividad) -> Actividad:
-    """Solo el dueño edita: el autor de la publicación, o el propio actor si es su perfil."""
+    """Valida la edición de una publicación o de un perfil."""
     objeto = _objeto_dict(actividad)
     origen = dominio_de(base["actor"])
     if objeto.get("type") == PERSON:
@@ -371,7 +347,7 @@ def _validar_block(actividad: Actividad, base: Actividad) -> Actividad:
 
 def _validar_delete(actividad: Actividad, base: Actividad) -> Actividad:
     objeto = actividad.get("object")
-    if isinstance(objeto, dict):  # ActivityPub también admite el objeto incrustado
+    if isinstance(objeto, dict):
         objeto = objeto.get("id")
     uri = _uri({"object": objeto}, "object")
     _exigir_mismo_dominio(
@@ -381,7 +357,6 @@ def _validar_delete(actividad: Actividad, base: Actividad) -> Actividad:
 
 
 def _validar_announce(actividad: Actividad, base: Actividad) -> Actividad:
-    # El original puede ser de cualquier servidor (republicar contenido ajeno).
     return {
         **base,
         "published": _fecha(actividad, "published"),
@@ -454,11 +429,7 @@ _VALIDADORES = {
 
 
 def validar(actividad: Any, dominio_remitente: str) -> Actividad:
-    """Valida una actividad entregada por `dominio_remitente`.
-
-    Devuelve una copia normalizada que contiene solo los campos conocidos. Lanza
-    `ActividadInvalida` si no cumple el contrato.
-    """
+    """Valida una actividad recibida y devuelve una copia normalizada."""
     if not isinstance(actividad, dict):
         raise ActividadInvalida("La actividad debe ser un objeto")
     try:
@@ -482,7 +453,7 @@ def validar(actividad: Any, dominio_remitente: str) -> Actividad:
 
 
 def publicacion_desde_note(objeto: dict[str, Any]) -> Publicacion:
-    """`Note` ya validado -> `Publicacion` (copia local; `recibida` es ahora)."""
+    """Convierte un `Note` en `Publicacion`."""
     actualizada = objeto.get("updated")
     return Publicacion(
         uri=objeto["id"],
@@ -497,7 +468,7 @@ def publicacion_desde_note(objeto: dict[str, Any]) -> Publicacion:
 
 
 def republicacion_desde_announce(actividad: Actividad) -> Republicacion:
-    """`Announce` ya validado -> `Republicacion`."""
+    """Convierte un `Announce` en `Republicacion`."""
     return Republicacion(
         uri=actividad["id"],
         actor=actividad["actor"],
@@ -507,7 +478,7 @@ def republicacion_desde_announce(actividad: Actividad) -> Republicacion:
 
 
 def actor_remoto_desde_persona(objeto: dict[str, Any]) -> ActorRemoto:
-    """`Person` ya validado -> `ActorRemoto` (copia en caché; `obtenido` es ahora)."""
+    """Convierte un `Person` en `ActorRemoto`."""
     return ActorRemoto(
         uri=objeto["id"],
         nombre=objeto["name"],

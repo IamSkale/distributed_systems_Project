@@ -1,9 +1,4 @@
-"""Flujo 6: dejar de seguir de forma remota (`Undo(Follow)`, D11).
-
-Dani (alpha) también sigue a Beto, así que beta sigue entregando a alpha después del
-`Undo(Follow)` de Ana (*shared inbox*, D5). Eso permite comprobar, sin esperar a que "no
-pase nada", que una publicación posterior llega a alpha pero no entra al inicio de Ana.
-"""
+"""Dejar de seguir a un usuario remoto."""
 
 import asyncio
 
@@ -38,7 +33,6 @@ def test_dejar_de_seguir_remoto(crear_servidores):
 
         await alpha.llamar.remote("dejar_de_seguir", "ana", "@beto@beta.local")
 
-        # D11: en alpha el efecto es local e inmediato.
         assert await alpha.llamar.remote("linea_inicio", "ana") == []
         assert await alpha.llamar.remote("siguiendo", "ana") == []
 

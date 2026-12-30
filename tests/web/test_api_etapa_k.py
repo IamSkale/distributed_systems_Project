@@ -1,4 +1,4 @@
-"""Rutas de la Etapa K sobre `BackendLocal` (modo abierto, con la semilla)."""
+"""Pruebas de edición, bloqueos, líneas públicas y perfil en la API."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,7 +88,6 @@ def test_cargar_mas_con_cursor(api):
 def test_cambiar_perfil(api):
     respuesta = api.patch("/api/alpha.local/usuarios/ana/perfil", json={"nombre": "Ana María"})
     assert respuesta.status_code == 200 and respuesta.json()["nombre"] == "Ana María"
-    # Gamma muestra el nombre nuevo (el mecanismo, Update(Person), se prueba en el núcleo).
     seguidos = api.get("/api/gamma.local/usuarios/caro/siguiendo").json()
     assert seguidos[0]["nombre"] == "Ana María"
 

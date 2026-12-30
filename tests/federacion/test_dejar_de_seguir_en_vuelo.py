@@ -1,10 +1,4 @@
-"""Etapa E.7: dejar de seguir con entregas en vuelo (D11; docs/fallos.md, 7).
-
-Alpha está offline cuando Beto publica: el `Create` queda reintentándose en la cola de beta.
-Mientras tanto Ana deja de seguir a Beto (operación local, funciona offline, D14) y su
-`Undo(Follow)` queda en la cola pausada de alpha. Al reconectarse, las dos actividades se
-cruzan en cualquier orden; en ninguno de los dos la publicación entra al inicio de Ana.
-"""
+"""Dejar de seguir con entregas en camino."""
 
 import asyncio
 

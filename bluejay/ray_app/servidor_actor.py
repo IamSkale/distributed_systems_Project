@@ -1,25 +1,4 @@
-"""`ServidorActor`: envuelve un `ServidorBlueJay` (D2) como actor asíncrono de Ray.
-
-Cada operación llama al núcleo (síncrono, puro) y encola en su `EntregadorActor` las
-entregas que el núcleo devuelve, sin esperarlas (D4). La resolución de dependencias (D12)
-corre en una tarea de fondo para no bloquear el `inbox` que la originó.
-
-**Persistencia (Etapa H, D20, D21).** Cada cambio de estado y las entregas que genera se
-guardan en una transacción de SQLite **antes** de responder. No hay ningún `await` entre
-modificar el núcleo y guardar (`_guardar`), así que ninguna otra llamada ve un estado que
-todavía no está en disco. Las entregas llegan al entregador desde el *outbox*, por un único
-bucle (`_bucle_outbox`): eso conserva el orden FIFO (D6) aunque se reinicie cualquiera de
-los dos actores. Sin `ConfigRay.directorio_datos`, el *outbox* es una base SQLite en memoria:
-el mismo camino de código, sin persistir el estado.
-
-**Firmas y secuencias (Etapas I y J, D23, D24).** Al guardar una entrega se le asigna el
-siguiente número de la secuencia hacia su destino y se firma junto con ese número. El
-`inbox` verifica la firma con la clave pública del remitente y anota el número: si queda un
-hueco, pide reconciliar.
-
-**Tareas de fondo:** el *outbox*, las dependencias (D12), el detector de fallos (D22), la
-reconciliación periódica (D23) y la poda (D30).
-"""
+"""Actor de Ray que ejecuta un servidor: persistencia, federación y tareas de fondo."""
 
 from __future__ import annotations
 
@@ -54,9 +33,7 @@ from bluejay.ray_app.excepciones import (
     ServidorSinNodo,
 )
 
-# Métodos de `ServidorBlueJay` que pueden invocarse por `llamar` (los de federación quedan
-# fuera: tienen su propio método en el actor). `bluejay.web.backend` usa esta misma lista
-# (dirección de dependencia: web -> ray_app, nunca al revés).
+# Métodos del servidor que se pueden invocar con `llamar`.
 METODOS = frozenset(
     {
         "registrar_usuario",
@@ -90,8 +67,7 @@ METODOS = frozenset(
     }
 )
 
-# Los que no cambian nada y por eso no se guardan (D20). Un método nuevo que no se agregue
-# aquí se guarda: olvidarlo cuesta una escritura de más, no un dato perdido.
+# Métodos que no modifican el estado.
 METODOS_LECTURA = frozenset(
     {
         "credencial",
@@ -111,7 +87,7 @@ METODOS_LECTURA = frozenset(
     }
 )
 
-LOTE_OUTBOX = 200  # filas del outbox por llamada al entregador
+LOTE_OUTBOX = 200
 
 _log = logging.getLogger(__name__)
 
@@ -129,12 +105,12 @@ class ServidorActor:
         self._tarea_dependencias: asyncio.Task[None] | None = None
         self._hay_dependencias_nuevas = asyncio.Event()
         self._intentos_dependencia: dict[str, int] = {}
-        self._proximo_intento_dependencia: dict[str, float] = {}  # reloj de asyncio
-        self._ultimo_enviado = 0  # último id del outbox que aceptó el entregador
+        self._proximo_intento_dependencia: dict[str, float] = {}
+        self._ultimo_enviado = 0
         self._hay_salida = asyncio.Event()
-        self._tareas: set[asyncio.Task[Any]] = set()  # referencias: si no, el GC las corta
+        self._tareas: set[asyncio.Task[Any]] = set()
 
-        # Estado del núcleo (D20).
+        # Estado
         self._persistente = config.directorio_datos is not None
         if self._persistente:
             self._almacen = Almacen(config.directorio_datos, dominio)
@@ -148,26 +124,26 @@ class ServidorActor:
                 self._almacen.guardar(guardado, [])
         else:
             self._nucleo = self._deserializar(guardado)
-        self._guardado = guardado  # el último estado que está en disco
+        self._guardado = guardado
         self._encarnacion = self._almacen.nueva_encarnacion()
 
-        # Firmas (D24): la clave se crea una vez y vive con la base del servidor.
+        # Firmas
         clave = self._almacen.metadato("clave_privada")
         if clave is None:
             clave = generar_clave()
             self._almacen.guardar(None, [], {"clave_privada": clave})
         self._firmante = Firmante(clave)
-        self._claves: dict[str, str] = {}  # clave pública de cada par, en caché
+        self._claves: dict[str, str] = {}
 
-        # Secuencias y reconciliación (D23).
+        # Reconciliación
         self._secuencias = self._almacen.secuencias()
         entrada = self._almacen.metadato("entrada")
         self._entrada = RegistroEntrada.cargar(None if entrada is None else json.loads(entrada))
         self._entrada_guardada = self._volcar_entrada()
         self._reconciliando: set[str] = set()
-        self._perdidas_confirmadas = 0  # lo que un hueco dio por perdido (fuera de la ventana)
+        self._perdidas_confirmadas = 0
 
-        # Detector de fallos (D22).
+        # Detector de fallos
         self._detector = DetectorFallos(config.fallos_sospecha, config.fallos_caida)
 
         self._en_fondo(self._bucle_outbox())
@@ -183,7 +159,7 @@ class ServidorActor:
         self._tareas.add(tarea)
         tarea.add_done_callback(self._tareas.discard)
 
-    # --- Persistencia (D20, D21) --------------------------------------------------------
+    # --- Persistencia --------------------------------------------------------
 
     def _serializar(self) -> str:
         return json.dumps(volcar(self._nucleo), ensure_ascii=False, separators=(",", ":"))
@@ -195,8 +171,7 @@ class ServidorActor:
         return json.dumps(self._entrada.volcar(), sort_keys=True, separators=(",", ":"))
 
     def _numerar(self, entregas: list[Entrega]) -> list[Saliente]:
-        """Número de secuencia hacia cada destino (D23) y firma (D24). No cambia los
-        contadores: `_guardar` los actualiza recién cuando la transacción se confirmó."""
+        """Numera y firma las entregas."""
         siguiente = dict(self._secuencias)
         salientes = []
         for entrega in entregas:
@@ -209,14 +184,7 @@ class ServidorActor:
         return salientes
 
     def _guardar(self, entregas: list[Entrega] | None = None, *, entrada: bool = False) -> None:
-        """Guarda el estado, las entregas nuevas y (con `entrada`) el registro de secuencias
-        recibidas en una transacción, antes de confirmar.
-
-        Es síncrono a propósito: se llama justo después de modificar el núcleo, sin
-        `await` en el medio (D17). Si el disco falla, el núcleo y el registro vuelven a lo
-        último guardado y la operación falla con `ServidorNoDisponible`: no se confirma
-        nada que no esté en disco, y un remitente remoto lo reintenta (D6).
-        """
+        """Guarda los cambios de estado y las entregas nuevas."""
         salientes = self._numerar(entregas or [])
         metadatos = {}
         if entrada:
@@ -245,8 +213,7 @@ class ServidorActor:
             self._secuencias[saliente.destino] = saliente.seq
 
     async def _bucle_outbox(self) -> None:
-        """Pasa el outbox al entregador: cuando hay filas nuevas y cada `periodo_outbox`,
-        para notar que el entregador se reinició y perdió sus colas."""
+        """Pasa las entregas guardadas al entregador."""
         while True:
             self._hay_salida.clear()
             try:
@@ -273,11 +240,11 @@ class ServidorActor:
                 return
 
     async def confirmar(self, ids: list[int]) -> None:
-        """El entregador terminó con esas entregas (entregadas o *dead letter*)."""
+        """Borra las entregas que el entregador ya terminó."""
         self._almacen.confirmar(ids)
 
     async def encarnacion(self) -> int:
-        """Cuántas veces arrancó este servidor con esta base (D21, D22)."""
+        """Cantidad de veces que arrancó este servidor."""
         return self._encarnacion
 
     # --- Utilidades -------------------------------------------------------------------
@@ -288,14 +255,14 @@ class ServidorActor:
 
     async def _encolar_entregas(self, entregas: list[Entrega]) -> None:
         if entregas:
-            self._hay_salida.set()  # ya están en el outbox: las pasa `_bucle_outbox`
+            self._hay_salida.set()
 
     def _despertar_dependencias(self) -> None:
         self._hay_dependencias_nuevas.set()
         if self._tarea_dependencias is None or self._tarea_dependencias.done():
             self._tarea_dependencias = asyncio.create_task(self._bucle_dependencias())
 
-    # --- API local (D2) ----------------------------------------------------------------
+    # --- API local ----------------------------------------------------------------
 
     async def llamar(self, metodo: str, *args: Any, **kwargs: Any) -> Any:
         if metodo not in METODOS:
@@ -319,11 +286,10 @@ class ServidorActor:
     ) -> None:
         self._exigir_online()
         await self._verificar_firma(actividad, dominio_remitente, seq, firma)
-        self._exigir_online()  # D17: tras el `await`, se vuelve a mirar el estado actual
+        self._exigir_online()
         try:
             entregas = self._nucleo.procesar(actividad, dominio_remitente)
         except ActividadInvalida:
-            # Llegó, aunque sea inválida: no es un hueco y no hay que pedirla otra vez.
             if seq is not None:
                 self._entrada.recibir(dominio_remitente, seq)
                 self._guardar(entrada=True)
@@ -339,7 +305,7 @@ class ServidorActor:
     async def obtener_objeto(self, uri: str, dominio_solicitante: str) -> dict[str, Any] | None:
         self._exigir_online()
         objeto = self._nucleo.servir_objeto(uri, dominio_solicitante)
-        self._guardar()  # quién la pidió: a ese servidor le tocará el `Delete` (D13)
+        self._guardar()
         return objeto
 
     async def obtener_actor(self, uri: str) -> dict[str, Any] | None:
@@ -351,18 +317,14 @@ class ServidorActor:
         self._guardar()
         return actor
 
-    # --- Firmas (D24) -----------------------------------------------------------------
+    # --- Firmas -----------------------------------------------------------------
 
     async def clave_publica(self) -> str:
-        """Clave pública del servidor. La pide quien recibe sus actividades."""
+        """Clave pública del servidor."""
         return self._firmante.publica_hex
 
     async def rotar_clave(self) -> str:
-        """Cambia el par de claves (p. ej., si la privada se filtró) y devuelve la pública
-        nueva. Lo que espera en el *outbox* y lo retenido para reconciliar se vuelve a
-        firmar. Lo que el entregador ya tenía en memoria sale con la firma vieja: si el
-        receptor ya pidió la clave nueva, va a *dead letter* y la reconciliación lo
-        recupera con la firma nueva (D23)."""
+        """Cambia el par de claves y devuelve la pública nueva."""
         clave = generar_clave()
         firmante = Firmante(clave)
         self._almacen.refirmar(
@@ -378,7 +340,6 @@ class ServidorActor:
         try:
             actor = self._directorio.resolver(dominio)
         except ServidorDesconocido:
-            # Nadie con ese nombre en el clúster: no pudo haberla enviado él.
             raise ActividadInvalida(f"Remitente desconocido: {dominio!r}") from None
         try:
             clave = await asyncio.wait_for(
@@ -393,8 +354,7 @@ class ServidorActor:
     async def _verificar_firma(
         self, actividad: Any, remitente: str, seq: int | None, firma: str | None
     ) -> None:
-        """Una firma inválida es `ActividadInvalida`: va a *dead letter* sin reintentos.
-        Si falla con la clave en caché, se pide de nuevo una vez (rotación de claves)."""
+        """Comprueba que la actividad venga firmada por su remitente."""
         if not self._config.exigir_firmas:
             return
         if not firma:
@@ -407,14 +367,10 @@ class ServidorActor:
         if not verificar(clave, mensaje, firma):
             raise ActividadInvalida(f"Firma inválida: la actividad no es de {remitente} (D24)")
 
-    # --- Reconciliación (D23) ---------------------------------------------------------
+    # --- Reconciliación ---------------------------------------------------------
 
     async def reconciliar(self, solicitante: str, desde: int) -> dict[str, Any]:
-        """`solicitante` dice que recibió de corrido hasta `desde`. Se le **vuelve a
-        enviar** (por el *outbox*, firmado y a su actor verdadero) lo retenido después de
-        ese número. No se devuelve el contenido: así nadie puede pedir lo de otro servidor
-        haciéndose pasar por él. Responde qué número es el más viejo que se retiene, para
-        que el solicitante sepa si algo quedó fuera de la ventana (D30)."""
+        """Reenvía al solicitante lo que le falta."""
         self._exigir_online()
         ultimo = self._secuencias.get(solicitante, 0)
         if desde >= ultimo:
@@ -428,7 +384,7 @@ class ServidorActor:
         return {"ultimo": ultimo, "primero_retenido": primero, "reenviadas": len(reenviar)}
 
     def _reconciliar_en_fondo(self, origen: str) -> None:
-        """Una sola reconciliación en curso por origen."""
+        """Inicia una reconciliación si no hay otra en curso."""
         if not self._config.reconciliar:
             return
         if origen == self._dominio or origen in self._reconciliando:
@@ -446,13 +402,11 @@ class ServidorActor:
         except ERRORES_TRANSPORTE:
             self._directorio.invalidar(origen)
             return
-        except Exception as error:  # noqa: BLE001 - de fondo: que no muera en silencio
+        except Exception as error:  # noqa: BLE001
             _log.warning("%s: no se pudo reconciliar con %s (%r)", self._dominio, origen, error)
             return
         finally:
             self._reconciliando.discard(origen)
-        # Lo anterior al primer número retenido ya no existe en el origen: se da por perdido
-        # (D30). Se decide con el registro de ahora, no con el de antes del `await` (D17).
         primero, ultimo = respuesta["primero_retenido"], respuesta["ultimo"]
         hasta = ultimo if primero is None else primero - 1
         perdidas = self._entrada.saltar(origen, hasta)
@@ -462,7 +416,7 @@ class ServidorActor:
             try:
                 self._guardar(entrada=True)
             except ServidorNoDisponible:
-                pass  # queda el hueco: se reintenta en la próxima ronda
+                pass
 
     def _pares_conocidos(self) -> set[str]:
         pares = self._nucleo.dominios_conocidos()
@@ -470,9 +424,7 @@ class ServidorActor:
         return pares - {self._dominio}
 
     async def _bucle_reconciliacion(self) -> None:
-        """Una ronda al arrancar (tras un reinicio, D21) y después cada
-        `periodo_reconciliacion`: cubre lo último que se perdió, que no deja hueco
-        porque no llega nada después."""
+        """Reconcilia periódicamente con los servidores conocidos."""
         while True:
             if self._online:
                 for par in sorted(self._pares_conocidos()):
@@ -481,10 +433,10 @@ class ServidorActor:
                 return
             await asyncio.sleep(self._config.periodo_reconciliacion)
 
-    # --- Detector de fallos (D22) -----------------------------------------------------
+    # --- Detector de fallos -----------------------------------------------------
 
     async def latido(self, solicitante: str) -> int:
-        """Respuesta al *ping* del detector: la encarnación. Offline no responde (D14)."""
+        """Responde al detector de fallos de otro servidor."""
         self._exigir_online()
         return self._encarnacion
 
@@ -493,7 +445,7 @@ class ServidorActor:
         while True:
             await asyncio.sleep(self._config.periodo_detector)
             if not self._online:
-                continue  # desconectado (D14): no puede saber nada de los demás
+                continue
             pares = sorted(self._pares_conocidos())
             await asyncio.gather(*(self._latir(par) for par in pares))
 
@@ -504,7 +456,7 @@ class ServidorActor:
             encarnacion = await asyncio.wait_for(
                 actor.latido.remote(self._dominio), timeout=self._config.timeout
             )
-        except Exception:  # noqa: BLE001 - cualquier falla del ping es una sospecha
+        except Exception:  # noqa: BLE001
             self._directorio.invalidar(par)
             if self._detector.fallo(par) is Evento.CAYO:
                 await self._avisar_entregador("marcar_caido", par)
@@ -520,9 +472,9 @@ class ServidorActor:
                 getattr(self._entregador, metodo).remote(par), timeout=self._config.timeout
             )
         except ERRORES_TRANSPORTE:
-            pass  # reiniciándose: asume a todos vivos, y el próximo ping lo corrige
+            pass
 
-    # --- Límites de crecimiento (D30) -------------------------------------------------
+    # --- Límites de crecimiento -------------------------------------------------
 
     async def _bucle_poda(self) -> None:
         while True:
@@ -533,7 +485,7 @@ class ServidorActor:
                 _log.warning("%s: no se pudo podar (%r)", self._dominio, error)
 
     def podar(self) -> dict[str, int]:
-        """Poda el núcleo y lo retenido para reconciliar, con la misma ventana (D30)."""
+        """Borra registros viejos."""
         ventana = self._config.ventana_retencion
         podado = self._nucleo.podar(timedelta(seconds=ventana))
         self._guardar()
@@ -543,14 +495,13 @@ class ServidorActor:
         return podado
 
     async def podar_ahora(self) -> dict[str, int]:
-        """Para las pruebas: no esperar a `periodo_poda`."""
+        """Ejecuta la poda a pedido."""
         return self.podar()
 
-    # --- Resolución de dependencias (D12) -----------------------------------------------
+    # --- Resolución de dependencias -----------------------------------------------
 
     async def _bucle_dependencias(self) -> None:
-        """Pide cada original pendiente a su origen; los que fallan esperan con *backoff*
-        (D12) sin frenar a los demás. Un `Announce` nuevo despierta el bucle antes de tiempo."""
+        """Pide las publicaciones originales que faltan."""
         bucle = asyncio.get_running_loop()
         while True:
             pendientes = self._nucleo.dependencias_pendientes()
@@ -574,8 +525,7 @@ class ServidorActor:
                 pass
 
     def _olvidar_dependencias_resueltas(self, pendientes: list[str]) -> None:
-        """Limpia los contadores de dependencias que ya no están pendientes (por ejemplo,
-        porque llegó un `Undo` o un `Delete` mientras se esperaba el original)."""
+        """Limpia los contadores de lo que ya no está pendiente."""
         vigentes = set(pendientes)
         for registro in (self._intentos_dependencia, self._proximo_intento_dependencia):
             for uri in [u for u in registro if u not in vigentes]:
@@ -593,8 +543,6 @@ class ServidorActor:
             self._directorio.invalidar(origen)
             self._posponer_dependencia(uri)
             return
-        # Al volver del `await` el núcleo decide con su estado actual (D17): si mientras
-        # tanto llegó un `Undo` o un `Delete`, `recibir_objeto` descarta el original.
         try:
             if objeto is None:
                 self._nucleo.descartar_dependencia(uri)
@@ -604,11 +552,11 @@ class ServidorActor:
                 except ActividadInvalida:
                     self._nucleo.descartar_dependencia(uri)
             self._guardar()
-        except ServidorNoDisponible:  # falló el disco: la dependencia sigue pendiente
+        except ServidorNoDisponible:
             self._posponer_dependencia(uri)
 
     def _posponer_dependencia(self, uri: str) -> None:
-        """Cuenta un intento fallido; al agotarlos, abandona la dependencia (D12)."""
+        """Programa otro intento o abandona la dependencia."""
         intentos = self._intentos_dependencia.get(uri, 0) + 1
         self._intentos_dependencia[uri] = min(intentos, self._config.maximo_intentos)
         self._proximo_intento_dependencia[uri] = (
@@ -620,7 +568,7 @@ class ServidorActor:
             try:
                 self._guardar()
             except ServidorNoDisponible:
-                pass  # sigue pendiente: se vuelve a intentar tras la espera
+                pass
 
     # --- Disponibilidad y observabilidad -------------------------------------------------
 
@@ -628,7 +576,7 @@ class ServidorActor:
         return True
 
     async def nodo(self) -> str:
-        """ID del nodo de Ray donde corre este servidor (D19: observabilidad y pruebas)."""
+        """ID del nodo de Ray donde corre."""
         return ray.get_runtime_context().get_node_id()
 
     async def online(self) -> bool:
@@ -644,10 +592,8 @@ class ServidorActor:
         except RayActorError:
             if not self._persistente:
                 raise
-            # Se está reiniciando (D21): cada lote del outbox lleva el modo vigente.
-        self._hay_salida.set()  # reafirma el modo aunque se cruzara con un lote en vuelo
+        self._hay_salida.set()
         if online:
-            # Al volver puede haberse perdido algo (D14): se reconcilia con todos (D23).
             for par in sorted(self._pares_conocidos()):
                 self._reconciliar_en_fondo(par)
 
@@ -655,13 +601,12 @@ class ServidorActor:
         return self._nucleo.estado()
 
     async def transporte(self) -> dict[str, Any]:
-        """Lo que sale de este servidor y lo que sabe de sus pares (pantalla Configuración)."""
+        """Estado de las entregas y de los demás servidores."""
         pendientes, dead_letters, total = await asyncio.gather(
             self._entregador.pendientes.remote(),
             self._entregador.dead_letters.remote(),
             self._entregador.total_dead_letters.remote(),
         )
-        # Las del outbox que el entregador todavía no tomó también están pendientes.
         vistas = {(p["destino"], p["id"]) for p in pendientes}
         vistas |= {(d["destino"], d["id"]) for d in dead_letters}
         pendientes += [
@@ -690,12 +635,11 @@ class ServidorActor:
         }
 
     async def entregador(self) -> ActorHandle:
-        """Handle de su entregador (observabilidad y pruebas de fallos)."""
+        """Actor entregador de este servidor."""
         return self._entregador
 
     async def destruir(self) -> None:
-        """Termina su `EntregadorActor`: nada externo lo referencia por nombre, así que
-        quien crea el par con `levantar_servidores` es quien debe pedir que se libere."""
+        """Termina el actor entregador."""
         ray.kill(self._entregador)
 
 
@@ -703,13 +647,7 @@ PREFIJO_RECURSO = "bluejay_"
 
 
 def recurso_de(dominio: str) -> str:
-    """Recurso propio del nodo que aloja a `dominio` (D19): `beta.local` -> `bluejay_beta`.
-
-    Se usa la primera etiqueta del dominio porque es lo que se escribe a mano en
-    `ray start --resources=...` en cada dispositivo. Los caracteres que no son letras,
-    dígitos ni `_` se cambian por `_`. Dos dominios con la misma primera etiqueta
-    (`beta.local` y `beta.org`) comparten recurso: `levantar_servidores` lo rechaza.
-    """
+    """Recurso de Ray que identifica al nodo de un dominio."""
     etiqueta = dominio.split(".", 1)[0]
     if not etiqueta:
         raise ValueError(f"Dominio inválido: {dominio!r}")
@@ -717,9 +655,7 @@ def recurso_de(dominio: str) -> str:
 
 
 def nombre_entregador(dominio: str) -> str:
-    """Nombre del `EntregadorActor` de `dominio` en modo multinodo. `get_if_exists`
-    necesita un nombre; el `:` evita que choque con el de un `ServidorActor` (un dominio
-    no puede tenerlo)."""
+    """Nombre del actor entregador de un dominio."""
     return f"entregador:{dominio}"
 
 
@@ -731,34 +667,7 @@ def levantar_servidores(
     multinodo: bool = False,
     timeout_arranque: float = 30.0,
 ) -> dict[str, ActorHandle]:
-    """Crea (o, en modo multinodo, recupera) un `ServidorActor` y su `EntregadorActor`
-    por cada dominio.
-
-    Solo el `ServidorActor` se registra con el nombre del dominio (D16): es lo único que
-    otros servidores resuelven. Devuelve los handles ya listos (`ping` respondido), para
-    evitar la carrera entre crear un actor con nombre y que el registro en el GCS esté
-    disponible para quien lo resuelva después.
-
-    - `multinodo=False` (Entrega 1): los actores pertenecen al *driver* que los crea y
-      mueren con él; Ray los ubica donde quiera (en la práctica, el único nodo).
-    - `multinodo=True` (Entrega 2, D19): los dos actores de un dominio piden el recurso
-      `recurso_de(dominio)`, así que Ray solo puede ubicarlos en el dispositivo de ese
-      servidor (y el entregador queda junto a su servidor: un dominio de fallo por
-      dispositivo, Conf. 3). Son `detached`: sobreviven al proceso que los creó (la web
-      del dispositivo puede reiniciarse sin perder el servidor). Con `get_if_exists`, si
-      ya existen se devuelven los mismos, de modo que llamar dos veces es idempotente;
-      ojo: en ese caso se ignoran `config` y los demás argumentos del constructor.
-
-    Con `config.directorio_datos` (D20, D21), los dos actores llevan `max_restarts=-1`: si
-    mueren, Ray los reinicia cuando haya un nodo con su recurso y el servidor recupera su
-    estado. Sin persistencia no se reinician: volverían vacíos. Solo se admite con
-    `multinodo=True`: si no son `detached`, la única referencia al entregador es la de su
-    servidor, y al morir este Ray destruye al entregador para siempre en vez de conservarlo.
-
-    Si algún servidor no responde en `timeout_arranque` segundos se lanza
-    `ServidorSinNodo` (D17). En modo multinodo el actor queda pendiente en el GCS y se
-    ubicará solo si después se une un nodo con su recurso.
-    """
+    """Crea o recupera los actores de cada dominio y espera a que respondan."""
     config = config or ConfigRay()
     if config.directorio_datos is not None and not multinodo:
         raise ValueError("La persistencia (directorio_datos) requiere multinodo=True")
@@ -803,9 +712,9 @@ def _esperar_arranque(servidores: dict[str, ActorHandle], timeout: float, multin
         listos, _ = ray.wait(list(pings), num_returns=len(pings), timeout=restante)
         for ref in listos:
             try:
-                ray.get(ref)  # propaga un error del constructor, si lo hubo
+                ray.get(ref)
             except ActorUnavailableError:
-                continue  # reiniciándose (D21), p. ej., su nodo acaba de volver
+                continue
             del faltan[pings[ref]]
         if time.monotonic() >= limite:
             break

@@ -1,4 +1,4 @@
-"""Etapa I (D22): detector de fallos, y poda (D30), con actores reales."""
+"""Pruebas del detector de fallos y de la poda."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def config():
         periodo_detector=0.05,
         fallos_sospecha=1,
         fallos_caida=2,
-        ventana_retencion=0.0,  # solo la usa `podar_ahora` (periodo_poda es de minutos)
+        ventana_retencion=0.0,
     )
 
 
@@ -59,8 +59,6 @@ def test_con_un_destino_caido_no_se_gastan_intentos(crear_servidores, config):
 
         await esperar_hasta(caido)
         hola = await beta.llamar.remote("publicar", "beto", "Mientras gamma está caída")
-        # Mucho más que todos los reintentos (~60 ms con `config_pruebas`): sin el
-        # detector, ya sería una dead letter.
         await asyncio.sleep(0.5)
         transporte = await beta.transporte.remote()
         assert transporte["dead_letters"] == []
@@ -78,14 +76,12 @@ def test_con_un_destino_caido_no_se_gastan_intentos(crear_servidores, config):
 
 
 def test_poda(crear_servidores):
-    """Con una ventana de 0 s, podar olvida los IDs procesados y lo retenido (D30)."""
-
     async def cuerpo():
         beta, gamma = await caro_sigue_a_beto(crear_servidores("beta.local", "gamma.local"))
         procesadas = (await gamma.estado.remote())["actividades_procesadas"]
         assert procesadas > 0
         podado = await gamma.podar_ahora.remote()
-        assert podado["procesadas"] == procesadas and podado["enviadas"] >= 1  # el Follow
+        assert podado["procesadas"] == procesadas and podado["enviadas"] >= 1
         assert (await gamma.estado.remote())["actividades_procesadas"] == 0
 
     asyncio.run(cuerpo())

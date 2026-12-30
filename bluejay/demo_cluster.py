@@ -1,19 +1,4 @@
-"""Guion de la demo de la Entrega 2 en el clúster real, por terminal (Etapa M, tarea 7).
-
-    uv run python -m bluejay.demo --cluster [--pausa] [--nodos alpha beta gamma]
-
-Es el respaldo de la demo en los navegadores (`plan_entrega_2.md`, sección 5): recorre los
-mismos pasos contra servidores repartidos en los dispositivos, imprimiendo las líneas de
-tiempo y midiendo cada propagación con el reloj de este proceso (D31).
-
-Crea servidores **propios de la demo** (`alpha.demo`, `beta.demo`, `gamma.demo`) en un
-*namespace* nuevo. Piden el mismo recurso que los de `bluejay.nodo` (`bluejay_alpha`, ...),
-así que cada uno vive en el dispositivo de su nombre, pero no tocan los datos de los
-servidores de la demo en el navegador y el guion se puede repetir. Al terminar se borran.
-
-`recorrer_guion` recibe los servidores ya levantados: la prueba
-`tests/multinodo/test_demo_cluster.py` lo corre sobre el clúster simulado.
-"""
+"""Demo por terminal sobre un clúster real de Ray."""
 
 from __future__ import annotations
 
@@ -36,7 +21,7 @@ SUFIJO = "demo"
 
 
 class DemoCluster(Demo):
-    """El `Demo` de la Entrega 1 con dominios elegibles (los del clúster)."""
+    """Demo con los servidores del clúster."""
 
     def __init__(self, servidores: dict[str, ActorHandle], **kwargs: Any) -> None:
         super().__init__(servidores, **kwargs)
@@ -63,7 +48,7 @@ class DemoCluster(Demo):
 
 
 async def recorrer_guion(demo: DemoCluster) -> None:
-    """La sección 5 de `plan_entrega_2.md`, sin el registro con contraseña (es de la web)."""
+    """Recorre los pasos de la demo."""
     a, b, g = demo.alpha, demo.beta, demo.gamma
 
     await demo.paso("Cada servidor en su dispositivo (D19)")
@@ -216,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         for servidor in servidores.values():
             try:
                 ray.get(servidor.destruir.remote(), timeout=10)
-            except Exception:  # noqa: BLE001 - mejor esfuerzo
+            except Exception:  # noqa: BLE001
                 pass
             ray.kill(servidor, no_restart=True)
         ray.shutdown()

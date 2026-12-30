@@ -1,9 +1,4 @@
-"""Resuelve un dominio a su `ServidorActor` (D16): descubrimiento por registro de Ray.
-
-`ray.get_actor` es una consulta al GCS, no una llamada remota al actor: no bloquea en su
-ejecución y es seguro llamarla desde dentro de otro actor (no es el `ray.get()` prohibido
-sobre un `ObjectRef` de una tarea en curso).
-"""
+"""Localiza el actor de cada servidor por su dominio."""
 
 from __future__ import annotations
 
@@ -12,11 +7,11 @@ from ray.actor import ActorHandle
 
 
 class ServidorDesconocido(LookupError):
-    """No hay ningún `ServidorActor` registrado con ese dominio en este namespace."""
+    """No hay ningún servidor registrado con ese dominio."""
 
 
 class Directorio:
-    """Caché de handles por dominio, con invalidación tras un `RayActorError` (D16)."""
+    """Resuelve dominios a actores y guarda el resultado en caché."""
 
     def __init__(self, namespace: str) -> None:
         self._namespace = namespace

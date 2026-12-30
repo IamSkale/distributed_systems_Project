@@ -1,10 +1,4 @@
-"""Fixtures de la Etapa G (G.7): un clúster de Ray de tres nodos simulado en esta máquina
-con `ray.cluster_utils.Cluster`, cada nodo con el recurso propio de un dominio (D19).
-
-Mismos nombres de *fixture* que `tests/federacion/conftest.py` (`namespace`, `config`,
-`crear_servidores`): así las pruebas de los flujos federados se reutilizan tal cual, solo
-que cada servidor vive en su propio nodo.
-"""
+"""Clúster de Ray de tres nodos simulado para las pruebas."""
 
 from __future__ import annotations
 
@@ -20,14 +14,11 @@ from bluejay.ray_app.config import ConfigRay, config_pruebas
 from bluejay.ray_app.servidor_actor import levantar_servidores, recurso_de
 
 DOMINIOS = ("alpha.local", "beta.local", "gamma.local")
-# Holgado: cada prueba crea y destruye dos actores por dominio, y cada uno pide 1.
 CAPACIDAD_RECURSO = 100
 
 
 @pytest.fixture(scope="session")
 def cluster() -> Iterable[Cluster]:
-    # Si otra carpeta de pruebas dejó un `ray.init` local en este proceso, se cierra:
-    # el driver tiene que conectarse a este clúster.
     ray.shutdown()
     primero, *resto = DOMINIOS
     cluster = Cluster(
@@ -64,11 +55,10 @@ def crear_servidores(cluster: Cluster, namespace: str, config: ConfigRay) -> Ite
 
     yield _crear
 
-    # Los actores son `detached`: si no se matan, sobreviven a la prueba (y a este proceso).
     for servidores in creados:
         for actor in servidores.values():
             try:
                 ray.get(actor.destruir.remote(), timeout=10)
-            except Exception:  # noqa: BLE001 - mejor esfuerzo al limpiar
+            except Exception:  # noqa: BLE001
                 pass
             ray.kill(actor)

@@ -2,7 +2,7 @@
 
 Retardo de propagación, convergencia tras una desconexión y costos de las decisiones, **en un solo nodo**. Las mediciones entre dispositivos reales salen de `bluejay.medir --cluster` (`mediciones_cluster.md`).
 
-> Archivo generado por `uv run python -m bluejay.medir`. No editarlo a mano: volver a correr el script. El método está en el docstring de `bluejay/medir.py`.
+> Archivo generado por `uv run python -m bluejay.medir`. No editarlo a mano: volver a correr el script.
 
 ## Entorno
 

@@ -1,6 +1,4 @@
-"""Etapa I (D23): reconciliación. Lo que fue a *dead letter* deja de ser una pérdida
-permanente: el receptor detecta el hueco (o reconcilia al volver) y el origen se lo vuelve
-a enviar desde lo que retiene."""
+"""Pruebas de recuperación de actividades perdidas."""
 
 from __future__ import annotations
 
@@ -43,9 +41,6 @@ async def dead_letters(servidor, cuantas: int) -> None:
 
 
 def test_un_delete_perdido_se_recupera_al_volver(crear_servidores):
-    """El caso que la Entrega 1 dejaba como limitación: un `Delete` en *dead letter*
-    dejaba visible lo eliminado. Al reconectarse, alpha reconcilia con beta (D14, D23)."""
-
     async def cuerpo():
         alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
         hola = await beta.llamar.remote("publicar", "beto", "Me van a borrar")
@@ -57,7 +52,7 @@ def test_un_delete_perdido_se_recupera_al_volver(crear_servidores):
         await alpha.set_online.remote(False)
         await beta.llamar.remote("eliminar", "beto", hola.uri)
         await dead_letters(beta, 1)
-        assert await la_tiene()  # todavía visible en alpha: el Delete se perdió
+        assert await la_tiene()
 
         await alpha.set_online.remote(True)
 
@@ -72,14 +67,11 @@ def test_un_delete_perdido_se_recupera_al_volver(crear_servidores):
 
 
 def test_un_hueco_se_pide_solo(crear_servidores):
-    """Se pierde una publicación y la siguiente llega: el hueco dispara la reconciliación."""
-
     async def cuerpo():
         alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
         await alpha.set_online.remote(False)
         perdida = await beta.llamar.remote("publicar", "beto", "Perdida")
         await dead_letters(beta, 1)
-        # Alpha vuelve con la reconciliación apagada: solo el hueco puede recuperarla.
         await alpha.set_online.remote(True)
         siguiente = await beta.llamar.remote("publicar", "beto", "Siguiente")
 
@@ -95,9 +87,6 @@ def test_un_hueco_se_pide_solo(crear_servidores):
 
 
 def test_lo_que_salio_de_la_ventana_se_da_por_perdido(crear_servidores):
-    """Beta retiene solo la última entrega por destino (`retencion_salida=1`): de tres
-    publicaciones perdidas recupera la última y alpha registra dos pérdidas (D30)."""
-
     async def cuerpo():
         alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
         await alpha.set_online.remote(False)
@@ -120,8 +109,6 @@ def test_lo_que_salio_de_la_ventana_se_da_por_perdido(crear_servidores):
 
 
 def test_las_dead_letters_tienen_tope(crear_servidores):
-    """D30: la lista se acota (se olvidan las más viejas) pero el total se sigue contando."""
-
     async def cuerpo():
         alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
         await alpha.set_online.remote(False)

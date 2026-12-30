@@ -1,13 +1,4 @@
-"""Etapa E.2: reintentos agotados (D6; docs/fallos.md, 2).
-
-Con `config_pruebas` el entregador se rinde tras 3 intentos (~60 ms). Gamma sigue offline
-más que eso: la entrega pasa a *dead letter*. La cola de beta hacia gamma no queda trabada:
-lo que Beto publica después sí llega.
-
-Desde la Etapa I la *dead letter* ya no es una pérdida permanente: al llegar la publicación
-siguiente, gamma ve un hueco en la secuencia de beta y le pide reconciliar (D23), así que la
-perdida también llega, en su lugar cronológico.
-"""
+"""Entrega que agota sus reintentos."""
 
 import asyncio
 
@@ -43,7 +34,6 @@ def test_reintentos_agotados_van_a_dead_letter(crear_servidores):
         assert dead_letter["tipo"] == "Create"
         assert dead_letter["motivo"].startswith("máximo de intentos agotado")
 
-        # La publicación sigue existiendo en su origen: solo se perdió la copia de gamma.
         assert perdida.uri in uris(await beta.llamar.remote("linea_perfil", "@beto@beta.local"))
 
         await gamma.set_online.remote(True)

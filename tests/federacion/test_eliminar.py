@@ -1,8 +1,4 @@
-"""Flujo 4: eliminar una publicación propia (docs/arquitectura.md, 4.4, D13).
-
-El `Delete` tiene que llegar a quien recibió la publicación (alpha, por el `Create`) y a
-quien la pidió con `obtener_objeto` (gamma, por la republicación de Ana).
-"""
+"""Eliminar una publicación en todos los servidores que la tienen."""
 
 import asyncio
 
@@ -28,7 +24,6 @@ def test_eliminar_desaparece_en_alpha_y_en_gamma(crear_servidores):
 
         await esperar_hasta(desaparecio_en_ambos)
 
-        # La republicación de Ana también se fue, en su perfil y en el estado de ambos.
         assert await alpha.llamar.remote("linea_perfil", "@ana@alpha.local") == []
         assert (await alpha.estado.remote())["republicaciones"] == 0
         assert (await gamma.estado.remote())["republicaciones"] == 0

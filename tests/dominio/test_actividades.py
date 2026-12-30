@@ -99,7 +99,6 @@ def test_announce_ida_y_vuelta_y_su_id_es_la_uri_de_la_republicacion():
     assert actividad["id"] == "https://alpha.local/activities/r1"
     original = republicacion()
     copia = republicacion_desde_announce(validar(actividad, "alpha.local"))
-    # `recibida` es la hora de llegada a cada servidor: no viaja en la actividad.
     assert (copia.uri, copia.actor, copia.publicacion, copia.publicada) == (
         original.uri,
         original.actor,
@@ -150,7 +149,7 @@ def test_cada_actividad_tiene_id_unico():
     assert crear_follow(ANA, BETO)["id"] != crear_follow(ANA, BETO)["id"]
 
 
-# --- Compatibilidad hacia adelante (Conf. 4) ---
+# --- Compatibilidad hacia adelante ---
 
 
 def test_los_campos_desconocidos_se_ignoran():
@@ -168,7 +167,7 @@ def test_delete_acepta_el_objeto_incrustado():
     assert validar(actividad, "beta.local")["object"] == "https://beta.local/posts/1"
 
 
-# --- Rechazos (poison pills, D6) ---
+# --- Rechazos ---
 
 
 def _con(actividad, **cambios):
@@ -253,11 +252,11 @@ def test_solo_quien_hizo_la_actividad_puede_deshacerla():
         validar(undo, "alpha.local")
 
 
-# --- obtener_objeto (D12) ---
+# --- obtener_objeto ---
 
 
 def test_validar_note_obtenido_del_origen():
     objeto = note(publicacion())
     assert validar_note(objeto, "beta.local") == objeto
     with pytest.raises(ActividadInvalida):
-        validar_note(objeto, "gamma.local")  # gamma no puede responder por beta
+        validar_note(objeto, "gamma.local")

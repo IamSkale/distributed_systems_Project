@@ -1,5 +1,4 @@
-"""Etapa H (D20, D21): los actores mueren de verdad (`ray.kill(..., no_restart=False)`), Ray
-los reinicia y el servidor recupera su estado y sus entregas pendientes desde SQLite."""
+"""Recuperación del estado tras reiniciar los actores."""
 
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ from tests.federacion.ayudas import config_paciente, esperar_hasta
 
 
 def con_asyncio(prueba):
-    """Como el `asyncio.run(cuerpo())` de las demás pruebas, sin anidar cada una."""
+    """Permite escribir las pruebas como corrutinas."""
 
     @functools.wraps(prueba)
     def envoltura(*args, **kwargs):
@@ -37,14 +36,14 @@ async def esperar_encarnacion(servidor, numero: int) -> None:
     async def lista():
         try:
             return await servidor.encarnacion.remote() == numero
-        except RayActorError:  # todavía se está reiniciando
+        except RayActorError:
             return False
 
     await esperar_hasta(lista, timeout=20)
 
 
 async def esperar_inicio(servidor, username: str, contenidos: list[str]) -> None:
-    """El inicio, del más viejo al más nuevo, es exactamente `contenidos`."""
+    """Espera a que el inicio tenga exactamente esos contenidos."""
 
     async def igual():
         linea = await servidor.llamar.remote("linea_inicio", username)
@@ -68,7 +67,6 @@ async def ana_sigue_a_beto(servidores) -> tuple:
     await alpha.llamar.remote("seguir", "ana", "@beto@beta.local")
 
     async def aceptado():
-        # En los dos lados: beta ya entrega a alpha, y alpha ya procesó el `Accept`.
         return await beta.llamar.remote("seguidores", "beto") and await alpha.llamar.remote(
             "siguiendo", "ana"
         )
@@ -105,11 +103,10 @@ async def test_el_servidor_reiniciado_conserva_su_estado(crear_servidores, tmp_p
 @pytest.mark.parametrize("mueren", ["los dos", "servidor", "entregador"])
 @con_asyncio
 async def test_entregas_pendientes_llegan_en_orden_y_una_vez(crear_servidores, tmp_path, mueren):
-    """*Crash* entre guardar y entregar, para cada combinación de actores que mueren."""
     alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
     entregador = await entregador_de(beta)
     procesadas = (await alpha.estado.remote())["actividades_procesadas"]
-    await beta.set_online.remote(False)  # retiene las entregas en la cola de beta
+    await beta.set_online.remote(False)
     contenidos = [f"Publicación {n}" for n in range(4)]
     for contenido in contenidos:
         await beta.llamar.remote("publicar", "beto", contenido)
@@ -118,7 +115,7 @@ async def test_entregas_pendientes_llegan_en_orden_y_una_vez(crear_servidores, t
         ray.kill(entregador, no_restart=False)
     if mueren != "entregador":
         ray.kill(beta, no_restart=False)
-        await esperar_encarnacion(beta, 2)  # arranca online: suelta las entregas solo
+        await esperar_encarnacion(beta, 2)
     else:
         await beta.set_online.remote(True)
 
@@ -151,7 +148,7 @@ async def test_entregador_reiniciado_respeta_el_modo_offline(crear_servidores):
 async def test_dead_letter_sale_del_outbox(crear_servidores, tmp_path):
     alpha = crear_servidores("alpha.local", "beta.local")["alpha.local"]
     await alpha.llamar.remote("registrar_usuario", "ana", "Ana")
-    await alpha.llamar.remote("seguir", "ana", "@nadie@beta.local")  # poison pill (D6)
+    await alpha.llamar.remote("seguir", "ana", "@nadie@beta.local")
 
     async def en_dead_letter():
         return len((await alpha.transporte.remote())["dead_letters"]) == 1
@@ -183,8 +180,6 @@ async def test_si_el_disco_falla_no_se_confirma_ni_cambia_nada(crear_servidores,
 
 @con_asyncio
 async def test_clave_y_secuencias_sobreviven_al_reinicio(crear_servidores):
-    """La clave privada y los números de secuencia viven en la base (D23, D24): tras un
-    reinicio, alpha sigue verificando las firmas de beta sin pedir nada y no ve huecos."""
     alpha, beta = await ana_sigue_a_beto(crear_servidores("alpha.local", "beta.local"))
     clave = await beta.clave_publica.remote()
     await beta.llamar.remote("publicar", "beto", "Antes")

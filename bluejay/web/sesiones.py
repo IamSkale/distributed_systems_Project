@@ -1,15 +1,4 @@
-"""Identidad local: contraseñas y sesiones de la web de un servidor (Etapa J, D29).
-
-- **Contraseñas:** solo se guarda su *hash* argon2 (`Usuario.clave_hash`), que calcula y
-  verifica la web. El núcleo lo guarda sin saber qué es (D2) y no lo envía a otros
-  servidores (`servir_actor` no lo incluye).
-- **Sesiones:** un *token* aleatorio en una *cookie* `HttpOnly` (el JavaScript de la página
-  no la puede leer) y `SameSite=Lax` (otro sitio no puede hacer que el navegador la mande en
-  un `POST`). Viven en la memoria de la web: si se reinicia, hay que volver a entrar. Cada
-  servidor tiene la suya: entrar en alpha no da acceso a beta, que es otra organización.
-
-Sin `Secure`: la demo corre sobre HTTP en una red local. Con HTTPS habría que activarlo.
-"""
+"""Contraseñas y sesiones de los usuarios."""
 
 from __future__ import annotations
 
@@ -21,7 +10,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
 COOKIE = "bluejay_sesion"
-DURACION = 7 * 24 * 3600.0  # segundos
+DURACION = 7 * 24 * 3600.0
 CLAVE_MINIMA = 6
 
 _hasher = PasswordHasher()
@@ -50,7 +39,7 @@ class Sesion:
 
 
 class Sesiones:
-    """Sesiones abiertas en esta web, por *token*."""
+    """Sesiones abiertas, identificadas por token."""
 
     def __init__(self, duracion: float = DURACION) -> None:
         self._duracion = duracion

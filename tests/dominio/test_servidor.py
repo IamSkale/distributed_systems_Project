@@ -1,4 +1,4 @@
-"""Operaciones locales de `ServidorBlueJay` (un solo servidor, sin federación)."""
+"""Pruebas de las operaciones locales de un servidor."""
 
 import pytest
 
@@ -7,7 +7,6 @@ from bluejay.dominio.servidor import ErrorOperacion, NoEncontrado, ServidorBlueJ
 
 ANA = "https://alpha.local/users/ana"
 DANI = "https://alpha.local/users/dani"
-EVA = "https://alpha.local/users/eva"
 
 
 @pytest.fixture
@@ -47,9 +46,8 @@ def test_usuario_inexistente(alpha):
 
 
 def test_publicar_aparece_en_inicio_y_perfil_del_autor(alpha):
-    """Leer lo propio (docs/visibilidad.md, sección 7)."""
     resultado = alpha.publicar("ana", "hola")
-    assert resultado.entregas == []  # sin seguidores remotos no sale nada
+    assert resultado.entregas == []
     assert uris(alpha.linea_inicio("ana")) == [resultado.valor.uri]
     assert uris(alpha.linea_perfil("@ana@alpha.local")) == [resultado.valor.uri]
 
@@ -105,12 +103,11 @@ def test_cuenta_protegida_pendiente_hasta_aceptar_y_sin_historial(alpha):
     assert alpha.solicitudes("eva") == [ANA]
 
     alpha.publicar("eva", "pendiente")
-    assert alpha.linea_inicio("ana") == []  # pendiente no recibe nada
+    assert alpha.linea_inicio("ana") == []
 
     alpha.aceptar("eva", ANA)
     assert alpha.solicitudes("eva") == []
     despues = alpha.publicar("eva", "despues").valor
-    # Solo lo nuevo: no se trae el historial (docs/visibilidad.md, sección 6).
     assert uris(alpha.linea_inicio("ana")) == [despues.uri]
     assert antes.uri not in uris(alpha.linea_inicio("ana"))
 
@@ -134,7 +131,6 @@ def test_aceptar_solicitud_inexistente(alpha):
 
 
 def test_dejar_de_seguir_quita_sus_publicaciones_del_inicio(alpha):
-    """D11."""
     alpha.seguir("ana", "@dani@alpha.local")
     alpha.publicar("dani", "hola")
     alpha.dejar_de_seguir("ana", "@dani@alpha.local")
@@ -149,13 +145,12 @@ def test_dejar_de_seguir_cancela_solicitud_pendiente(alpha):
     assert alpha.solicitudes("eva") == []
 
 
-# --- Visibilidad "solo seguidores" (docs/visibilidad.md, secciones 2 y 4) ---
+# --- Visibilidad "solo seguidores" ---
 
 
 @pytest.fixture
 def con_privada(alpha):
-    """Eva (protegida) publica "solo seguidores"; Ana la sigue, Dani tiene solicitud
-    pendiente."""
+    """Publicación solo para seguidores de una cuenta protegida."""
     alpha.seguir("ana", "@eva@alpha.local")
     alpha.aceptar("eva", ANA)
     alpha.seguir("dani", "@eva@alpha.local")
@@ -220,11 +215,10 @@ def test_deshacer_republicacion(alpha):
     alpha.deshacer_republicacion("ana", publicacion.uri)
     assert alpha.linea_inicio("dani") == []
     assert alpha.linea_perfil("@ana@alpha.local") == []
-    assert alpha.deshacer_republicacion("ana", publicacion.uri).entregas == []  # idempotente
+    assert alpha.deshacer_republicacion("ana", publicacion.uri).entregas == []
 
 
 def test_dos_republicaciones_de_lo_mismo_aparecen_una_vez(alpha):
-    """D10: con la etiqueta de quien republicó primero."""
     alpha.registrar_usuario("fede", "Fede")
     alpha.seguir("fede", "@ana@alpha.local")
     alpha.seguir("fede", "@dani@alpha.local")
@@ -239,7 +233,6 @@ def test_dos_republicaciones_de_lo_mismo_aparecen_una_vez(alpha):
 
 
 def test_eliminar_quita_de_lineas_y_republicaciones(alpha):
-    """D13."""
     alpha.seguir("ana", "@dani@alpha.local")
     alpha.seguir("eva", "@ana@alpha.local")
     publicacion = alpha.publicar("dani", "hola").valor
@@ -264,13 +257,13 @@ def test_eliminar_dos_veces_no_hace_nada(alpha):
     assert alpha.eliminar("dani", publicacion.uri).entregas == []
 
 
-# --- Me gusta (D18: local, no se federa) ---
+# --- Me gusta ---
 
 
 def test_dar_me_gusta_alterna_y_no_genera_entregas(alpha):
     publicacion = alpha.publicar("dani", "hola").valor
     resultado = alpha.dar_me_gusta("ana", publicacion.uri)
-    assert resultado.entregas == []  # estado local, no viaja a otro servidor
+    assert resultado.entregas == []
     assert resultado.valor == {"cantidad": 1, "le_gusta": True}
 
     resultado = alpha.dar_me_gusta("ana", publicacion.uri)
@@ -295,7 +288,7 @@ def test_no_se_puede_dar_me_gusta_a_lo_que_no_se_conoce_o_no_se_puede_ver(alpha)
     with pytest.raises(NoEncontrado):
         alpha.dar_me_gusta("ana", "https://alpha.local/posts/no-existe")
 
-    alpha.seguir("dani", "@eva@alpha.local")  # pendiente: eva es protegida
+    alpha.seguir("dani", "@eva@alpha.local")
     privada = alpha.publicar("eva", "solo seguidores", "followers").valor
     with pytest.raises(NoEncontrado):
         alpha.dar_me_gusta("dani", privada.uri)

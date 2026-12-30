@@ -1,11 +1,4 @@
-"""Etapa E.5: `Announce` de una publicación desconocida con el origen caído (D12;
-docs/fallos.md, 5).
-
-Caro (gamma) sigue a Ana (alpha), que republica una publicación de Beto (beta) mientras
-beta está offline. Gamma acepta el `Announce`, lo guarda en pendientes y reintenta pedir el
-original con *backoff*; la republicación no se muestra hasta que el original llega. Mientras
-tanto la cola de alpha hacia gamma sigue fluyendo: lo que Ana publica llega a Caro.
-"""
+"""Republicación cuyo original está en un servidor caído."""
 
 import asyncio
 
@@ -16,8 +9,6 @@ from tests.federacion.ayudas import ANA, BETO, config_paciente, esperar_hasta, u
 
 @pytest.fixture
 def config():
-    # Gamma reintenta pedir el original con el mismo backoff que el entregador: hay que
-    # reconectar a beta antes de que se rinda.
     return config_paciente()
 
 
@@ -58,7 +49,6 @@ def test_announce_espera_al_original_sin_bloquear_la_cola(crear_servidores):
         await esperar_hasta(gamma_espera_el_original)
         assert await gamma.llamar.remote("linea_inicio", "caro") == []
 
-        # La dependencia pendiente no frena la cola alpha -> gamma.
         propia = await alpha.llamar.remote("publicar", "ana", "Mientras tanto")
 
         async def caro_ve_la_propia():

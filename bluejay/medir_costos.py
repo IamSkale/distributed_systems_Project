@@ -1,15 +1,4 @@
-"""Costos puntuales de las decisiones de la Entrega 2, medidos sin Ray (Etapa L).
-
-- **Persistencia (D20):** cuánto cuesta guardar el estado completo en SQLite con
-  `synchronous=FULL`, según cuántas publicaciones tiene el servidor. Es la latencia que la
-  Etapa H agregó a cada operación que modifica.
-- **Firmas (D24):** cuánto cuesta firmar y verificar una actividad.
-- **Fan-out (D5, D8):** cuántas entregas genera una publicación con N seguidores repartidos
-  en M servidores, con *shared inbox* (una por servidor) y sin él (una por seguidor), y
-  cuánto tarda `publicar`.
-
-Todo se mide con `time.perf_counter` (reloj monotónico, Conf. 6) en este proceso.
-"""
+"""Mide el costo de guardar el estado, firmar actividades y repartir publicaciones."""
 
 from __future__ import annotations
 
@@ -33,13 +22,13 @@ from bluejay.ray_app.almacen import Almacen
 class CostoPersistencia:
     publicaciones: int
     bytes_estado: int
-    serializar_ms: float  # mediana
-    guardar_ms: float  # mediana: transacción + fsync
+    serializar_ms: float
+    guardar_ms: float
 
 
 @dataclass(frozen=True)
 class CostoFirmas:
-    firmar_us: float  # mediana, microsegundos
+    firmar_us: float
     verificar_us: float
 
 
@@ -47,8 +36,8 @@ class CostoFirmas:
 class CostoFanOut:
     seguidores: int
     servidores: int
-    entregas: int  # con shared inbox (lo que hace Blue Jay, D5)
-    publicar_ms: float  # mediana de `publicar` en el núcleo
+    entregas: int
+    publicar_ms: float
 
 
 def _mediana_ms(funcion, repeticiones: int) -> float:
@@ -63,7 +52,7 @@ def _mediana_ms(funcion, repeticiones: int) -> float:
 def costo_persistencia(
     tamanos: tuple[int, ...], directorio: Path, repeticiones: int = 30
 ) -> list[CostoPersistencia]:
-    """`directorio` tiene que estar en un disco real (no en `tmpfs`) para medir el `fsync`."""
+    """Tiempo de guardar el estado según la cantidad de publicaciones."""
     resultados = []
     base = directorio / f"medicion-{uuid.uuid4().hex[:8]}"
     try:
@@ -116,7 +105,7 @@ def costo_firmas(repeticiones: int = 2000) -> CostoFirmas:
 def costo_fan_out(
     seguidores: int, servidores: tuple[int, ...], repeticiones: int = 20
 ) -> list[CostoFanOut]:
-    """Beto (beta) con `seguidores` seguidores remotos repartidos en M servidores."""
+    """Entregas que genera una publicación según los servidores destino."""
     resultados = []
     for m in servidores:
         beta = ServidorBlueJay("beta.local")

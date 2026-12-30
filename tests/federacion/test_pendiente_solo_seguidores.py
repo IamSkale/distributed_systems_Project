@@ -1,12 +1,4 @@
-"""Etapa E.6: solicitud de seguimiento pendiente y publicación "solo seguidores"
-(docs/visibilidad.md; docs/fallos.md, 6).
-
-Ana (alpha) pide seguir a Bea (beta, cuenta protegida). Mientras la solicitud está
-pendiente, Bea publica (una pública y una "solo seguidores"): ninguna sale hacia alpha,
-porque alpha no tiene seguidores aceptados de Bea. Para comprobar que "no llegó nada" sin
-esperar un tiempo arbitrario se usa el orden FIFO por destino (D6) como barrera: después de
-aceptar, Bea publica otra; cuando esa llega a alpha, lo anterior ya habría llegado.
-"""
+"""Una solicitud pendiente no da acceso a las publicaciones."""
 
 import asyncio
 
@@ -30,7 +22,6 @@ def test_pendiente_no_ve_solo_seguidores(crear_servidores):
         await beta.llamar.remote("publicar", "bea", "pública")
         assert (await beta.transporte.remote())["pendientes"] == []
 
-        # Lo que Ana ve desde alpha: nada de Bea, ni en el inicio ni en el perfil.
         assert await alpha.llamar.remote("linea_inicio", "ana") == []
         assert await alpha.llamar.remote("linea_perfil", "@bea@beta.local", "ana") == []
 
@@ -41,7 +32,6 @@ def test_pendiente_no_ve_solo_seguidores(crear_servidores):
             return barrera.uri in uris(await alpha.llamar.remote("linea_inicio", "ana"))
 
         await esperar_hasta(llego_la_barrera)
-        # Aceptar no trae el historial: solo lo publicado después.
         assert uris(await alpha.llamar.remote("linea_inicio", "ana")) == [barrera.uri]
 
     asyncio.run(cuerpo())

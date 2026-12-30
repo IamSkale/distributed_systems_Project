@@ -1,4 +1,4 @@
-"""Flujo 5: deshacer una republicación de forma remota (`Undo(Announce)`)."""
+"""Deshacer una republicación entre servidores."""
 
 import asyncio
 
@@ -13,8 +13,6 @@ def test_deshacer_republicacion_remota(crear_servidores):
 
         await alpha.llamar.remote("deshacer_republicacion", "ana", hola.uri)
 
-        # En alpha el efecto es local e inmediato; la publicación de Beto sigue en el
-        # inicio de Ana porque ella sigue a Beto.
         assert await alpha.llamar.remote("linea_perfil", "@ana@alpha.local") == []
         inicio_ana = await alpha.llamar.remote("linea_inicio", "ana")
         assert [e.publicacion.uri for e in inicio_ana] == [hola.uri]

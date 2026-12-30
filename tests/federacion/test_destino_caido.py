@@ -1,9 +1,4 @@
-"""Etapa E.1: servidor destino caído (D6, D14; docs/fallos.md, 1).
-
-Ana (alpha) y Caro (gamma) siguen a Beto (beta). Gamma se desconecta y Beto publica: alpha
-la recibe sin demora (los destinos no dependen entre sí) y la entrega hacia gamma queda en
-la cola de beta, reintentándose. Al reconectarse, gamma converge sin intervención.
-"""
+"""Entrega a un servidor caído que después vuelve."""
 
 import asyncio
 
@@ -32,8 +27,6 @@ def test_destino_caido_converge_al_reconectar(crear_servidores):
         await gamma.llamar.remote("seguir", "caro", "@beto@beta.local")
 
         async def ambos_aceptados():
-            # Además, los dos Accept tienen que haber salido de la cola de beta: si no, el
-            # de gamma también quedaría pendiente y la cuenta de abajo no cerraría.
             seguidores = await beta.llamar.remote("seguidores", "beto")
             transporte = await beta.transporte.remote()
             siguiendo = await gamma.llamar.remote("siguiendo", "caro")
@@ -44,7 +37,6 @@ def test_destino_caido_converge_al_reconectar(crear_servidores):
         await gamma.set_online.remote(False)
         hola = await beta.llamar.remote("publicar", "beto", "Hola a todos")
 
-        # El destino que está vivo no espera al caído (cola por destino, D6).
         async def alpha_la_tiene():
             return uris(await alpha.llamar.remote("linea_inicio", "ana")) == [hola.uri]
 
@@ -59,7 +51,6 @@ def test_destino_caido_converge_al_reconectar(crear_servidores):
         assert pendiente["destino"] == "gamma.local"
         assert pendiente["tipo"] == "Create"
 
-        # Mientras tanto, Caro no la ve (su servidor sigue respondiendo a lo local, D14).
         assert await gamma.llamar.remote("linea_inicio", "caro") == []
 
         await gamma.set_online.remote(True)

@@ -69,7 +69,6 @@ def test_limite():
 
 
 def test_misma_publicacion_por_dos_caminos_aparece_una_vez_con_el_primero():
-    """D10."""
     original = pub(1)
     linea = LineaInicio()
     linea.agregar_republicacion(rep("r1", original, ANA, 1))
@@ -100,7 +99,6 @@ def test_quitar_republicacion_deja_ver_el_siguiente_motivo():
 
 
 def test_quitar_actor_conserva_lo_que_llego_por_otro_camino():
-    """D11: dejo de seguir a Beto, pero Ana (a quien sigo) había republicado algo suyo."""
     p1, p2 = pub(1), pub(2)
     linea = LineaInicio()
     linea.agregar_publicacion(p1)
@@ -128,7 +126,6 @@ def test_publicacion_ausente_del_almacen_no_se_muestra():
 
 
 def test_elemento_sobrevive_a_pickle():
-    """Ray copia los valores de retorno serializándolos."""
     original = pub(1)
     elemento = ElementoLinea(original, rep("r", original, ANA))
     assert pickle.loads(pickle.dumps(elemento)) == elemento

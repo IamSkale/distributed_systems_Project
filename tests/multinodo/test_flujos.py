@@ -1,11 +1,4 @@
-"""G.7: los siete flujos de la Entrega 1 (docs/arquitectura.md §4, docs/fallos.md) con cada
-servidor en su propio nodo de Ray.
-
-Las pruebas son las mismas funciones de `tests/federacion/`: al importarlas aquí, pytest
-las vuelve a recolectar en este módulo y les da los *fixtures* de `tests/multinodo/
-conftest.py` (`crear_servidores` con `multinodo=True`). Si un flujo cambia, cambia en un
-solo lugar.
-"""
+"""Repite las pruebas de federación con cada servidor en su propio nodo."""
 
 from tests.federacion.test_cola_llena import test_cola_llena_va_a_dead_letter  # noqa: F401
 from tests.federacion.test_dejar_de_seguir import test_dejar_de_seguir_remoto  # noqa: F401

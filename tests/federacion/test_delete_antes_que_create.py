@@ -1,10 +1,4 @@
-"""Etapa E.3: `Delete` antes que `Create` (D13; docs/fallos.md, 3).
-
-La cola FIFO de beta hacia alpha (D6) nunca invierte el orden de dos actividades suyas,
-así que el desorden se provoca entregando a mano, directo al `inbox` de alpha, como lo
-haría un transporte sin orden (p. ej., dos peticiones HTTP concurrentes en la entrega
-final). El *tombstone* que deja el `Delete` hace que el `Create` atrasado se ignore.
-"""
+"""Eliminación que llega antes que la publicación."""
 
 import asyncio
 from dataclasses import replace
@@ -19,8 +13,7 @@ from tests.federacion.ayudas import BETO, esperar_hasta
 
 @pytest.fixture
 def config():
-    """Estas actividades se inyectan a mano en el `inbox`, sin pasar por el entregador de
-    beta: no van firmadas. La verificación de firmas se prueba en `test_firmas.py`."""
+    """Acepta actividades sin firmar."""
     return replace(config_pruebas(), exigir_firmas=False)
 
 
@@ -55,7 +48,6 @@ def test_delete_antes_que_create(crear_servidores):
         assert estado["publicaciones"] == 0
         assert estado["tombstones"] == 1
 
-        # Un reintento del mismo Create tampoco la resucita.
         await alpha.inbox.remote(create, "beta.local")
         assert await alpha.llamar.remote("linea_inicio", "ana") == []
 

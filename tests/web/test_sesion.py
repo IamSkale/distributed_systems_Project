@@ -1,8 +1,4 @@
-"""Inicio de sesión (Etapa J, D29) sobre `BackendLocal`.
-
-En modo con sesión (el de `bluejay.nodo`) cada persona actúa solo como sí misma, y quién
-mira lo dice la sesión, no un parámetro que el navegador podría falsear.
-"""
+"""Pruebas de inicio de sesión."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +10,7 @@ from bluejay.web.sesiones import COOKIE
 
 @pytest.fixture
 def web():
-    with TestClient(crear_app(exigir_sesion=True)) as cliente:  # con la semilla
+    with TestClient(crear_app(exigir_sesion=True)) as cliente:
         yield cliente
 
 
@@ -56,8 +52,6 @@ def test_solo_como_uno_mismo(web):
 
 
 def test_visto_por_lo_pone_la_sesion(web):
-    """Caro, sin sesión en beta, pide el perfil de Beto diciendo ser Ana (seguidora):
-    no ve lo "solo seguidores"."""
     perfil = web.get(
         "/api/beta.local/perfiles/@beto@beta.local/publicaciones", params={"visto_por": "ana"}
     ).json()

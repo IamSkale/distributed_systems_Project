@@ -1,35 +1,4 @@
-"""Mediciones: retardo de propagación, convergencia tras una desconexión y costos.
-
-`uv run python -m bluejay.medir [--secuencial N] [--rafaga N] [--offline X ...] [--salida F]`
-`uv run python -m bluejay.medir --cluster ...`: entre los dispositivos del clúster real
-(`bluejay/medir_cluster.py`, D31).
-
-Escenarios (plan_entrega_1.md, Etapa F, tarea 2):
-
-1. **Propagación sin fallos.** Ana (alpha) y Caro (gamma) siguen a Beto (beta). Beto publica
-   N veces de a una (espera a que cada publicación llegue antes de la siguiente) y después
-   N veces en ráfaga (todas a la vez). Se mide cuánto tarda cada publicación en guardarse en
-   alpha y en gamma.
-2. **Convergencia tras una desconexión.** Gamma se desconecta X segundos; mientras tanto
-   Beto publica K veces. Se mide cuánto tarda gamma en tener todo después de reconectarse
-   y cuántas publicaciones se pierden (*dead letter*), y se compara con lo que predice el
-   calendario de reintentos de D6. Alpha sigue conectado: también se mide, para ver que la
-   desconexión de gamma no lo afecta. Se corre dos veces por cada X: **solo reintentos**
-   (la Entrega 1, sin detector ni reconciliación) y **con detector y reconciliación**
-   (D22, D23, la configuración por defecto de la Entrega 2).
-3. **Costos** (`bluejay/medir_costos.py`, sin Ray): guardar el estado (D20), firmar y
-   verificar (D24) y *fan-out* con *shared inbox* (D5).
-
-**Cómo se mide el retardo.** `recibida − publicada` de la copia que guarda el receptor:
-`publicada` es la hora de pared de beta al publicar y `recibida` la del receptor al
-guardarla. Restar horas de pared de dos procesos solo es válido porque en la Entrega 1 todos
-los actores corren en la misma máquina y comparten el reloj. Entre máquinas distintas, la
-diferencia incluiría el desfase entre sus relojes (Conf. 6), y habría que medir de otra forma
-(ver `docs/mediciones.md`).
-
-Los resultados se escriben en `docs/mediciones.md`: no editar ese archivo a mano, sino volver
-a correr este script.
-"""
+"""Mediciones de propagación, desconexión y costos en un solo nodo."""
 
 from __future__ import annotations
 
@@ -69,13 +38,13 @@ BETO = "https://beta.local/users/beto"
 
 OFFLINE_POR_DEFECTO = (2.0, 5.0, 10.0, 20.0, 40.0)
 
-# Las dos configuraciones del escenario de desconexión.
+# Configuraciones que se comparan al medir una desconexión.
 SOLO_REINTENTOS = "solo reintentos (D6)"
 CON_DETECTOR = "detector + reconciliación (D22, D23)"
 
 
 def config_entrega_1() -> ConfigRay:
-    """Los valores de la demo, sin lo que agregó la Etapa I: solo reintentos (D6)."""
+    """Configuración que solo usa reintentos."""
     return ConfigRay(periodo_detector=None, reconciliar=False)
 
 
@@ -110,17 +79,17 @@ class Resumen:
 
 
 def _percentil(ordenados: list[float], p: float) -> float:
-    """Percentil por el método del rango más cercano (sin interpolar)."""
+    """Percentil de una lista ordenada."""
     indice = max(0, min(len(ordenados) - 1, math.ceil(p / 100 * len(ordenados)) - 1))
     return ordenados[indice]
 
 
 @dataclass(frozen=True)
 class ResultadoPropagacion:
-    secuencial: dict[str, Resumen]  # por dominio destino
+    secuencial: dict[str, Resumen]
     rafaga: dict[str, Resumen]
-    rafaga_aceptacion: float  # cuánto tardó beta en aceptar (publicar) toda la ráfaga
-    rafaga_duracion: float  # desde la primera publicación hasta que la última llega a todos
+    rafaga_aceptacion: float
+    rafaga_duracion: float
 
 
 @dataclass(frozen=True)
@@ -132,30 +101,22 @@ class Costos:
 
 @dataclass(frozen=True)
 class ResultadoDesconexion:
-    offline: float  # segundos que gamma estuvo desconectado
+    offline: float
     publicadas: int
     llegaron: int
     dead_letters: int
-    convergencia: float | None  # desde la reconexión hasta la última llegada a gamma
+    convergencia: float | None
     esperada: float | None
     perdidas_esperadas: int
-    alpha: Resumen  # retardo hacia alpha mientras gamma estaba caído
+    alpha: Resumen
     modo: str = SOLO_REINTENTOS
 
 
-# --- Predicción a partir de D6 --------------------------------------------------------
+# --- Predicción ------------------------------------------------------------------------
 
 
 def convergencia_esperada(offline: float, config: ConfigRay, k: int) -> tuple[float | None, int]:
-    """Lo que predice el entregador (D6) para K actividades encoladas al desconectarse el
-    destino: segundos desde la reconexión hasta el próximo intento que funciona, y cuántas
-    actividades terminan en *dead letter*.
-
-    Solo se intenta la cabeza de la cola. Cada actividad tiene su propio contador: tras
-    `maximo_intentos` fallos va a *dead letter* y la siguiente se intenta de inmediato, con
-    su contador en cero. Se ignora la duración de cada intento (un destino offline responde
-    al instante). Devuelve `(None, k)` si se pierden todas.
-    """
+    """Estima la convergencia y las pérdidas según los reintentos."""
     t = 0.0
     perdidas = 0
     intentos = 0
@@ -183,7 +144,7 @@ async def _esperar(condicion: Callable[[], Awaitable[bool]], timeout: float, que
 
 
 async def preparar(servidores: dict[str, ActorHandle]) -> None:
-    """Ana (alpha) y Caro (gamma) siguen a Beto (beta, cuenta pública)."""
+    """Crea los usuarios y seguimientos necesarios para medir."""
     alpha, beta, gamma = servidores[ALPHA], servidores[BETA], servidores[GAMMA]
     await beta.llamar.remote("registrar_usuario", "beto", "Beto")
     await alpha.llamar.remote("registrar_usuario", "ana", "Ana")
@@ -192,7 +153,6 @@ async def preparar(servidores: dict[str, ActorHandle]) -> None:
     await gamma.llamar.remote("seguir", "caro", "@beto@beta.local")
 
     async def listos() -> bool:
-        # Los Accept también tienen que haber salido de la cola de beta.
         seguidores = await beta.llamar.remote("seguidores", "beto")
         pendientes = (await beta.transporte.remote())["pendientes"]
         siguiendo = [
@@ -211,8 +171,7 @@ async def _publicaciones(servidor: ActorHandle) -> int:
 async def _retardos(
     servidor: ActorHandle, username: str, uris: set[str], limite: int
 ) -> dict[str, float]:
-    """`recibida − publicada` (segundos) de cada publicación de `uris` que el servidor tiene
-    en el inicio de `username`."""
+    """Retardo de cada publicación en llegar al servidor."""
     linea = await servidor.llamar.remote("linea_inicio", username, limite)
     return {
         e.publicacion.uri: (e.publicacion.recibida - e.publicacion.publicada).total_seconds()
@@ -237,7 +196,7 @@ async def medir_propagacion(
             resumen[dominio] = Resumen.de(list(retardos.values()))
         return resumen
 
-    # De a una: retardo sin cola.
+    # Publicaciones de a una.
     secuenciales = []
     for i in range(n_secuencial):
         publicacion = await beta.llamar.remote("publicar", "beto", f"secuencial {i}")
@@ -245,11 +204,9 @@ async def medir_propagacion(
         await _esperar(lambda i=i: llegaron(i + 1), 10.0, f"la publicación secuencial {i}")
     secuencial = await resumir(secuenciales, n_secuencial)
 
-    # En ráfaga: cada publicación espera en la cola de su destino a las anteriores (D6).
+    # Publicaciones en ráfaga.
     total = n_secuencial + n_rafaga
     inicio = time.monotonic()
-    # Todas a la vez: si se esperara cada `publicar`, el script publicaría más lento de lo
-    # que el entregador entrega y nunca se formaría cola.
     publicadas = await asyncio.gather(
         *(beta.llamar.remote("publicar", "beto", f"ráfaga {i}") for i in range(n_rafaga))
     )
@@ -257,8 +214,6 @@ async def medir_propagacion(
     await _esperar(lambda: llegaron(total), 60.0, "la ráfaga completa")
     duracion = time.monotonic() - inicio
     rafaga = await resumir(rafagas, total)
-    # Beta atiende las llamadas de a una (actor, Conf. 2): la ráfaga entra a las colas al
-    # ritmo en que beta publica, no de golpe.
     horas = [p.publicada for p in publicadas]
     aceptacion = (max(horas) - min(horas)).total_seconds()
 
@@ -288,11 +243,10 @@ async def medir_desconexion(
     async def cola_vacia() -> bool:
         return (await beta.transporte.remote())["pendientes"] == []
 
-    # Peor caso: la última actividad agota su propio calendario de reintentos.
     calendario = sum(config.backoff(i) for i in range(1, config.maximo_intentos))
     await _esperar(cola_vacia, offline + calendario * k + 10.0, "que se vacíe la cola de beta")
     if config.reconciliar:
-        # Lo que fue a dead letter puede llegar después, por reconciliación (D23).
+
         async def llego_todo() -> bool:
             linea = await gamma.llamar.remote("linea_inicio", "caro", k + 10)
             return set(uris) <= {e.publicacion.uri for e in linea}
@@ -300,7 +254,7 @@ async def medir_desconexion(
         try:
             await _esperar(llego_todo, 15.0, "la reconciliación")
         except TimeoutError:
-            pass  # se informa lo que llegó
+            pass
 
     llegadas = await gamma.llamar.remote("linea_inicio", "caro", k + 10)
     recibidas = [e.publicacion.recibida for e in llegadas if e.publicacion.uri in set(uris)]
@@ -310,8 +264,6 @@ async def medir_desconexion(
     if config.periodo_detector is None:
         esperada, perdidas_esperadas = convergencia_esperada(offline, config, k)
     else:
-        # Con el detector, el destino caído no gasta intentos y el próximo *ping* que
-        # responde lo despierta: se espera, como mucho, un período del detector (D22).
         esperada, perdidas_esperadas = config.periodo_detector, 0
 
     return ResultadoDesconexion(
@@ -377,8 +329,7 @@ def informe(
         "decisiones, **en un solo nodo**. Las mediciones entre dispositivos reales salen de "
         "`bluejay.medir --cluster` (`mediciones_cluster.md`).",
         "",
-        f"> Archivo generado por `{comando}`. No editarlo a mano: volver a correr el script. "
-        "El método está en el docstring de `bluejay/medir.py`.",
+        f"> Archivo generado por `{comando}`. No editarlo a mano: volver a correr el script.",
         "",
         "## Entorno",
         "",
@@ -574,7 +525,7 @@ def _seccion_costos(costos: Costos) -> list[str]:
 
 
 def medir_costos() -> Costos:
-    directorio = Path(__file__).resolve().parents[1] / "data"  # disco real, no tmpfs
+    directorio = Path(__file__).resolve().parents[1] / "data"
     return Costos(
         persistencia=costo_persistencia((0, 100, 1000, 5000), directorio),
         firmas=costo_firmas(),
@@ -586,8 +537,7 @@ def medir_costos() -> Costos:
 
 
 async def _con_servidores(config: ConfigRay, cuerpo: Callable[[dict[str, ActorHandle]], Any]):
-    """Corre `cuerpo` sobre servidores nuevos y los libera al terminar (cada escenario
-    empieza de cero: colas vacías y contadores de reintentos en cero)."""
+    """Ejecuta un escenario con servidores nuevos y los libera al terminar."""
     servidores = levantar_servidores(DOMINIOS, config, namespace=f"medir-{uuid.uuid4()}")
     try:
         await preparar(servidores)
@@ -655,10 +605,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--salida", type=Path, default=Path("docs/mediciones.md"))
     args = parser.parse_args(argv)
 
-    config = ConfigRay()  # los valores de la demo (D6, D22, D23), no los de las pruebas
+    config = ConfigRay()
     if args.rafaga > config.tamano_cola:
-        # Lo que no entra en la cola va a *dead letter* (D6) y la ráfaga nunca llegaría
-        # completa: eso es el escenario de `test_cola_llena.py`, no una medición de retardo.
         parser.error(f"--rafaga no puede superar el tamaño de la cola ({config.tamano_cola})")
     ray.init(log_to_driver=False, include_dashboard=False)
     try:

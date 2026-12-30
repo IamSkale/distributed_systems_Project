@@ -1,4 +1,4 @@
-"""G.5: datos de ejemplo por dominio (`sembrar_dominio`), para `bluejay.nodo --semilla`."""
+"""Pruebas de los datos de ejemplo por dominio."""
 
 import asyncio
 
@@ -16,7 +16,6 @@ def test_cada_dominio_se_siembra_solo():
     assert asyncio.run(sembrar_dominio(backend, "beta.local"))
 
     assert handles(backend, "beta.local") == ["@beto@beta.local"]
-    # No toca a los demás: cada dispositivo siembra solo el suyo.
     assert handles(backend, "alpha.local") == []
     assert handles(backend, "gamma.local") == []
     perfil = asyncio.run(backend.llamar("beta.local", "perfil", "@beto@beta.local"))

@@ -1,4 +1,4 @@
-"""Flujo 7 (parte B): offline, lo local sigue vivo y lo federado rechaza (D14)."""
+"""Un servidor desconectado sigue atendiendo a sus usuarios."""
 
 import asyncio
 
@@ -16,12 +16,10 @@ def test_offline_bloquea_federacion_pero_no_lo_local(crear_servidores):
         await alpha.llamar.remote("registrar_usuario", "ana", "Ana")
         await alpha.set_online.remote(False)
 
-        # Lo local sigue funcionando sin restricciones.
         publicacion = await alpha.llamar.remote("publicar", "ana", "Sigo publicando offline")
         linea = await alpha.llamar.remote("linea_inicio", "ana")
         assert linea[0].publicacion.uri == publicacion.uri
 
-        # Lo federado rechaza mientras está offline.
         actividad_follow = {
             "id": "https://beta.local/activities/x",
             "type": "Follow",
@@ -36,8 +34,6 @@ def test_offline_bloquea_federacion_pero_no_lo_local(crear_servidores):
             await alpha.obtener_actor.remote("https://alpha.local/users/ana")
 
         await alpha.set_online.remote(True)
-        # Al reconectar, vuelve a atender la federación: el `Follow` inyectado a mano ya no
-        # choca con el modo offline sino con la verificación de firmas (D24).
         assert await alpha.obtener_actor.remote("https://alpha.local/users/ana") is not None
         with pytest.raises(ActividadInvalida, match="firmada"):
             await alpha.inbox.remote(actividad_follow, "beta.local")

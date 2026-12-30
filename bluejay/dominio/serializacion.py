@@ -1,18 +1,4 @@
-"""Estado de un `ServidorBlueJay` <-> tipos de JSON (Etapa H, D20).
-
-Python puro, como el resto del núcleo (D2): no sabe si el resultado va a SQLite o a otro
-lado. `volcar` y `cargar` son inversas: `cargar(volcar(s))` se comporta igual que `s`,
-incluidos los *tombstones* (D13), el registro de deduplicación (D7) y el orden de los
-motivos de cada línea de inicio (D10).
-
-Si cambia la forma del estado hay que subir `VERSION` y agregar el paso a `_MIGRACIONES`:
-un volcado de una versión vieja se migra al cargarlo, y uno de una versión desconocida falla
-de forma explícita en vez de perder datos en silencio.
-
-- Versión 1: Etapa H.
-- Versión 2: bloqueos (D26), fecha de cada ID procesado (D30); las publicaciones suman
-  menciones, versión y fecha de edición (D25, D27) y los usuarios, el hash de su clave (D29).
-"""
+"""Convierte el estado de un servidor a JSON y viceversa."""
 
 from __future__ import annotations
 
@@ -38,7 +24,7 @@ _CAMPOS_FECHA = frozenset({"creado", "obtenido", "publicada", "recibida", "elimi
 
 
 class EstadoIncompatible(ValueError):
-    """El volcado es de otra versión del formato o de otro dominio."""
+    """El estado guardado es de otra versión o de otro dominio."""
 
 
 def _a_dict(modelo: Any) -> dict[str, Any]:
@@ -61,8 +47,7 @@ def _desde_dict[T](clase: type[T], datos: dict[str, Any]) -> T:
 
 
 def volcar(servidor: ServidorBlueJay) -> dict[str, Any]:
-    """Todo el estado, solo con tipos de JSON. Los conjuntos se ordenan para que el mismo
-    estado produzca siempre el mismo volcado."""
+    """Convierte todo el estado a tipos de JSON."""
     return {
         "version": VERSION,
         "dominio": servidor.dominio,
@@ -99,9 +84,7 @@ def volcar(servidor: ServidorBlueJay) -> dict[str, Any]:
 
 
 def _migrar_1_a_2(datos: dict[str, Any]) -> dict[str, Any]:
-    """Sin bloqueos; los IDs procesados no tenían fecha: se toma la del volcado (se podan
-    una ventana después de migrar, nunca antes). Los campos nuevos de los modelos tienen
-    valor por defecto."""
+    """Actualiza un estado guardado con el formato anterior."""
     cuando = datetime.now().astimezone().isoformat()
     return {
         **datos,
@@ -117,7 +100,7 @@ _MIGRACIONES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migra
 def cargar(
     datos: dict[str, Any], dominio: str, limite_caracteres: int = LIMITE_CARACTERES
 ) -> ServidorBlueJay:
-    """Reconstruye el servidor. El límite de caracteres es configuración, no estado."""
+    """Reconstruye un servidor a partir de su estado guardado."""
     while datos.get("version") in _MIGRACIONES:
         datos = _MIGRACIONES[datos["version"]](datos)
     if datos.get("version") != VERSION:

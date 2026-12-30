@@ -1,4 +1,4 @@
-"""Flujo 2: seguir una cuenta protegida remota, aceptada o rechazada (docs/arquitectura.md, 4.2)."""
+"""Seguir una cuenta protegida remota."""
 
 import asyncio
 

@@ -1,5 +1,4 @@
-"""Etapa M.7: el guion de `bluejay.demo --cluster` sobre el clúster simulado de tres nodos,
-con el detector de fallos encendido y tiempos cortos."""
+"""Prueba de la demo sobre el clúster simulado."""
 
 from __future__ import annotations
 

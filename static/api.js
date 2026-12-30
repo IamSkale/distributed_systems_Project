@@ -1,15 +1,4 @@
-// Cliente de la API web de Blue Jay (docs/api.md). Sin datos de prueba: cada función
-// llama a `/api/...` tal cual responde `bluejay.web.app`, sobre `BackendLocal` o
-// `BackendRay` según `BLUEJAY_BACKEND` (la respuesta es idéntica en ambos casos).
-//
-// Mismo origen que sirvió la página (Entrega 2, G.4): en otro dispositivo de la red,
-// `http://127.0.0.1:8000` sería el propio navegador, no el servidor. Así la web de cada
-// dispositivo (`bluejay.nodo`) habla con su propio servidor.
-//
-// Para servir `templates/index.html` desde otro servidor de desarrollo (p. ej. Live
-// Server, en otro puerto), se indica la API con `?api=`:
-//   http://127.0.0.1:5500/templates/index.html?api=http://127.0.0.1:8000
-// (CORS está abierto justamente para eso, docs/api.md).
+// Cliente de la API web de Blue Jay.
 
 const ORIGEN_API = new URLSearchParams(location.search).get("api") ?? "";
 const BASE = `${ORIGEN_API.replace(/\/+$/, "")}/api`;
@@ -22,7 +11,7 @@ function construirQuery(parametros = {}) {
   return entradas.length ? `?${new URLSearchParams(entradas)}` : "";
 }
 
-// Error de la API con su código HTTP: el frontend distingue 401 (hay que entrar) del resto.
+// Error de la API con su código HTTP.
 export class ErrorApi extends Error {
   constructor(mensaje, estado) {
     super(mensaje);
@@ -31,7 +20,6 @@ export class ErrorApi extends Error {
 }
 
 async function peticion(metodo, ruta, cuerpo) {
-  // La cookie de sesión (D29) viaja sola: es del mismo origen.
   const opciones = { method: metodo, headers: {}, credentials: "same-origin" };
 
   if (cuerpo !== undefined) {
@@ -58,7 +46,7 @@ async function peticion(metodo, ruta, cuerpo) {
 }
 
 export const api = {
-  // --- Sesión (D29) -------------------------------------------------------------------
+  // --- Sesión -------------------------------------------------------------------------
 
   sesion() {
     return peticion("GET", "/sesion");
@@ -76,7 +64,7 @@ export const api = {
     return peticion("DELETE", "/sesion");
   },
 
-  // --- Servidores (docs/api.md, sección "Servidores") ---------------------------
+  // --- Servidores ---------------------------------------------------------------------
 
   servidores() {
     return peticion("GET", "/servidores");
@@ -121,7 +109,6 @@ export const api = {
 
   // --- Líneas de tiempo y publicaciones --------------------------------------------
 
-  // `antes`: el `cursor` del último elemento ya mostrado ("Cargar más", D28).
   lineaInicio(dominio, username, limite, antes) {
     return peticion(
       "GET",
@@ -129,7 +116,6 @@ export const api = {
     );
   },
 
-  // `cual`: "local" (lo público de este servidor) o "federada" (lo público que conoce).
   lineaPublica(dominio, cual, vistoPor, limite, antes) {
     return peticion(
       "GET",
@@ -186,15 +172,7 @@ export const api = {
     return peticion("POST", `/${dominio}/usuarios/${username}/rechazar`, { handle });
   },
 
-  seguidores(dominio, username) {
-    return peticion("GET", `/${dominio}/usuarios/${username}/seguidores`);
-  },
-
-  siguiendo(dominio, username) {
-    return peticion("GET", `/${dominio}/usuarios/${username}/siguiendo`);
-  },
-
-  // --- Bloqueos (D26) ----------------------------------------------------------------
+  // --- Bloqueos ----------------------------------------------------------------------
 
   bloquear(dominio, username, handle) {
     return peticion("POST", `/${dominio}/usuarios/${username}/bloquear`, { handle });

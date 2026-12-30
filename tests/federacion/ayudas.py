@@ -1,5 +1,4 @@
-"""Helpers de las pruebas de federación: espera activa (ningún test usa `sleep` fijo) y
-escenarios que se repiten entre pruebas."""
+"""Funciones de apoyo para las pruebas de federación."""
 
 from __future__ import annotations
 
@@ -17,10 +16,7 @@ CARO = "https://gamma.local/users/caro"
 
 
 def config_paciente() -> ConfigRay:
-    """Como `config_pruebas`, pero el entregador tarda ~3 s en rendirse (esperas de 0,1,
-    0,2, 0,4, 0,8 y 1,6 s): da tiempo a reconectar un servidor antes de la *dead letter*.
-    Con `config_pruebas` los reintentos se agotan en unos 60 ms y una prueba que reconecta
-    "a tiempo" dependería de la velocidad de la máquina."""
+    """Configuración de pruebas con más tiempo de reintentos."""
     return replace(config_pruebas(), intervalo_base=0.1, maximo_intentos=6)
 
 
@@ -46,11 +42,7 @@ async def esperar_hasta(
 
 
 async def armar_cadena(servidores) -> Any:
-    """Ana (alpha) sigue a Beto (beta) y Caro (gamma) sigue a Ana; Beto publica y Ana lo
-    republica. Gamma nunca recibió el `Create`: tiene que pedir el original a beta (D12).
-
-    Devuelve la publicación de Beto, ya visible en el inicio de Ana y en el de Caro.
-    """
+    """Prepara una publicación de Beto republicada por Ana y visible para Caro."""
     alpha, beta, gamma = (
         servidores["alpha.local"],
         servidores["beta.local"],
@@ -64,8 +56,6 @@ async def armar_cadena(servidores) -> Any:
     await gamma.llamar.remote("seguir", "caro", "@ana@alpha.local")
 
     async def follows_aceptados():
-        # Quien decide el fan-out es el servidor del autor (beta para beto, alpha para
-        # ana): hay que esperar a que procese el Follow, no al estado local de quien sigue.
         seguidores_beto = await beta.llamar.remote("seguidores", "beto")
         seguidores_ana = await alpha.llamar.remote("seguidores", "ana")
         return len(seguidores_beto) == 1 and len(seguidores_ana) == 1

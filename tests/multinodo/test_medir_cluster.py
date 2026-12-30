@@ -1,5 +1,4 @@
-"""Etapa L: los escenarios automáticos de `bluejay.medir --cluster` sobre el clúster
-simulado de tres nodos (en los dispositivos reales se corre igual)."""
+"""Pruebas de las mediciones sobre el clúster simulado."""
 
 from __future__ import annotations
 

@@ -1,5 +1,4 @@
-"""Piezas puras de las Etapas I y J: firmas (D24), secuencias (D23), detector de fallos
-(D22), poda (D30) y migración del estado guardado. Sin Ray."""
+"""Pruebas de firmas, secuencias, detector de fallos, poda y migración."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from bluejay.dominio.serializacion import cargar, volcar
 
 ACTIVIDAD = {"id": "https://beta.local/activities/1", "type": "Follow"}
 
-# --- Firmas (D24) ------------------------------------------------------------------------
+# --- Firmas ------------------------------------------------------------------------
 
 
 def test_firma_valida_y_alterada():
@@ -37,7 +36,6 @@ def test_firma_valida_y_alterada():
     ],
 )
 def test_la_firma_ata_remitente_destino_y_numero(sobre):
-    """Una firma válida no sirve para otro remitente, otro destino ni otro número."""
     firmante = Firmante(generar_clave())
     firma = firmante.firmar(canonico(ACTIVIDAD, "beta.local", "alpha.local", 1))
     assert not verificar(firmante.publica_hex, canonico(ACTIVIDAD, *sobre), firma)
@@ -57,7 +55,7 @@ def test_el_canonico_no_depende_del_orden_de_las_claves():
     assert canonico(ACTIVIDAD, "b", "a", 1) == canonico(invertida, "b", "a", 1)
 
 
-# --- Secuencias (D23) --------------------------------------------------------------------
+# --- Secuencias --------------------------------------------------------------------
 
 
 def test_registro_en_orden_sin_huecos():
@@ -69,9 +67,9 @@ def test_registro_en_orden_sin_huecos():
 def test_registro_detecta_y_cierra_un_hueco():
     registro = RegistroEntrada()
     registro.recibir("beta.local", 1)
-    assert registro.recibir("beta.local", 3) is True  # falta el 2
+    assert registro.recibir("beta.local", 3) is True
     assert registro.consecutivo("beta.local") == 1
-    assert registro.recibir("beta.local", 2) is False  # la reconciliación lo trajo
+    assert registro.recibir("beta.local", 2) is False
     assert registro.consecutivo("beta.local") == 3
 
 
@@ -86,7 +84,6 @@ def test_saltar_lo_que_salio_de_la_ventana():
     registro = RegistroEntrada()
     registro.recibir("beta.local", 1)
     registro.recibir("beta.local", 5)
-    # El origen ya no retiene del 2 al 3: se pierden 2 (el 4 todavía puede llegar).
     assert registro.saltar("beta.local", 3) == 2
     assert registro.consecutivo("beta.local") == 3 and registro.hay_hueco("beta.local")
     registro.recibir("beta.local", 4)
@@ -101,7 +98,7 @@ def test_registro_ida_y_vuelta():
     assert copia.volcar() == registro.volcar() and copia.hay_hueco("beta.local")
 
 
-# --- Detector de fallos (D22) ------------------------------------------------------------
+# --- Detector de fallos ------------------------------------------------------------
 
 
 def test_vivo_sospechoso_caido_y_vuelta():
@@ -112,7 +109,7 @@ def test_vivo_sospechoso_caido_y_vuelta():
     assert detector.fallo("beta.local") is None
     assert detector.fallo("beta.local") is Evento.CAYO
     assert detector.caidos() == {"beta.local"}
-    assert detector.fallo("beta.local") is None  # sigue caído: el evento no se repite
+    assert detector.fallo("beta.local") is None
     assert detector.exito("beta.local", 1, 1.0) is Evento.REVIVIO
     assert detector.estado("beta.local") is EstadoPar.VIVO
 
@@ -121,7 +118,6 @@ def test_una_encarnacion_nueva_es_un_reinicio():
     detector = DetectorFallos()
     detector.exito("beta.local", 1, 0.0)
     assert detector.exito("beta.local", 2, 1.0) is Evento.REINICIO
-    # Una respuesta atrasada con la encarnación vieja no la hace retroceder.
     assert detector.exito("beta.local", 1, 2.0) is None
     assert detector.volcar()[0]["encarnacion"] == 2
 
@@ -130,10 +126,10 @@ def test_un_exito_borra_la_sospecha():
     detector = DetectorFallos(fallos_sospecha=1, fallos_caida=2)
     detector.fallo("beta.local")
     detector.exito("beta.local", 1, 0.0)
-    assert detector.fallo("beta.local") is None  # vuelve a contar desde cero
+    assert detector.fallo("beta.local") is None
 
 
-# --- Poda (D30) y migración del estado ---------------------------------------------------
+# --- Poda y migración del estado ---------------------------------------------------
 
 
 def test_podar_olvida_lo_viejo(red):
@@ -143,7 +139,7 @@ def test_podar_olvida_lo_viejo(red):
     red.hacer("beta.local", beta.eliminar("beto", hola.uri))
     assert alpha.estado()["tombstones"] == 1
     ventana = timedelta(days=7)
-    assert alpha.podar(ventana) == {"procesadas": 0, "tombstones": 0}  # nada es viejo
+    assert alpha.podar(ventana) == {"procesadas": 0, "tombstones": 0}
     podado = alpha.podar(ventana, momento=ahora() + timedelta(days=8))
     assert podado["tombstones"] == 1 and podado["procesadas"] >= 2
     assert alpha.estado()["actividades_procesadas"] == 0
@@ -153,7 +149,6 @@ def test_un_estado_de_la_version_1_se_migra(red):
     alpha = red["alpha.local"]
     red.hacer("alpha.local", alpha.seguir("ana", "@beto@beta.local"))
     datos = json.loads(json.dumps(volcar(alpha)))
-    # Así guardaba la Etapa H: sin bloqueos y con los IDs procesados sin fecha.
     datos["version"] = 1
     del datos["bloqueos"]
     datos["procesadas"] = sorted(datos["procesadas"])

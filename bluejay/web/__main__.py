@@ -1,4 +1,4 @@
-"""`uv run python -m bluejay.web [--port 8000] [--reload]`"""
+"""Arranca la API web."""
 
 import argparse
 

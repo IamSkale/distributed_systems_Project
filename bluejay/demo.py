@@ -1,17 +1,4 @@
-"""Guion de la demo de la Entrega 1 (plan_entrega_1.md, sección 5).
-
-`uv run python -m bluejay.demo [--pausa]`
-`uv run python -m bluejay.demo --cluster [--pausa]`: el guion de la Entrega 2 en el clúster
-real (`bluejay/demo_cluster.py`).
-
-Levanta alpha, beta y gamma como actores de Ray y recorre los diez pasos del guion,
-imprimiendo las líneas de tiempo de Ana, Beto y Caro en cada uno. La propagación entre
-servidores es asíncrona (D4): después de cada acción el guion **espera** a que el efecto
-llegue al otro servidor, mide cuánto tardó y falla si no llega a tiempo.
-
-`recorrer_guion` recibe los servidores ya levantados para que una prueba pueda correr el
-mismo guion con tiempos cortos (`tests/federacion/test_demo.py`).
-"""
+"""Demo por terminal: recorre los flujos principales con servidores en Ray."""
 
 from __future__ import annotations
 
@@ -35,16 +22,15 @@ ALPHA, BETA, GAMMA = "alpha.local", "beta.local", "gamma.local"
 DOMINIOS = (ALPHA, BETA, GAMMA)
 ANA = "https://alpha.local/users/ana"
 BETO = "https://beta.local/users/beto"
-CARO = "https://gamma.local/users/caro"
 
-# Usuario que se muestra en cada servidor: (dominio, username).
+# Usuario que se muestra en cada servidor.
 USUARIOS = ((ALPHA, "ana"), (BETA, "beto"), (GAMMA, "caro"))
 
 Imprimir = Callable[[str], None]
 
 
 class GuionFallido(RuntimeError):
-    """Un efecto esperado no llegó a tiempo: la demo no puede seguir."""
+    """Un efecto esperado no llegó a tiempo."""
 
 
 @dataclass
@@ -96,8 +82,7 @@ class Demo:
         condicion: Callable[[], Awaitable[bool]],
         es_propagacion: bool = True,
     ) -> float:
-        """Espera activa hasta que `condicion` se cumpla y devuelve cuánto tardó. Si es una
-        propagación entre servidores, la registra para la tabla del paso 10."""
+        """Espera a que se cumpla la condición y devuelve cuánto tardó."""
         inicio = time.monotonic()
         while not await condicion():
             if time.monotonic() - inicio >= self.timeout:
@@ -121,7 +106,7 @@ def _formatear(elemento: Any) -> str:
 
 
 async def recorrer_guion(demo: Demo) -> None:
-    """Los diez pasos de la sección 5 de plan_entrega_1.md."""
+    """Recorre los pasos de la demo."""
     alpha, gamma = demo.servidores[ALPHA], demo.servidores[GAMMA]
 
     # 1 -------------------------------------------------------------------------------
@@ -195,8 +180,6 @@ async def recorrer_guion(demo: Demo) -> None:
     try:
         await demo.llamar(ALPHA, "republicar", "ana", privada.uri)
     except ErrorOperacion as error:
-        # Ray la envuelve en un `RayTaskError` (con el traceback remoto); `cause` es la
-        # excepción original del núcleo.
         demo.nota(f"Ana intenta republicarla y alpha lo rechaza: {getattr(error, 'cause', error)}")
     else:
         raise GuionFallido("se pudo republicar una publicación 'solo seguidores'")
@@ -272,7 +255,7 @@ async def _esperar_enter() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if "--cluster" in argv:  # Entrega 2: en los dispositivos reales (`bluejay/demo_cluster.py`)
+    if "--cluster" in argv:
         from bluejay.demo_cluster import main as main_cluster
 
         return main_cluster([a for a in argv if a != "--cluster"])

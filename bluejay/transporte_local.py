@@ -1,17 +1,4 @@
-"""Transporte en el mismo proceso: varios `ServidorBlueJay` que se pasan las entregas a mano.
-
-Hace, de forma síncrona y determinista, lo que harán los actores de Ray (Etapa D):
-
-- una cola FIFO de entregas; las de un servidor desconectado (como destino o como
-  remitente) quedan retenidas en orden hasta que vuelva (D6, D14);
-- una actividad rechazada por el receptor (`ActividadInvalida`) va a *dead letter* sin
-  reintentos (*poison pill*, Conf. 4);
-- las republicaciones que esperan a su original se resuelven pidiéndolo al origen con
-  `servir_objeto` (D12).
-
-No tiene reintentos con *backoff* ni colas acotadas: eso es del `EntregadorActor`. Sirve
-para las pruebas del núcleo y para que el frontend trabaje antes de que exista la capa de Ray.
-"""
+"""Conecta varios servidores dentro del mismo proceso, sin Ray."""
 
 from __future__ import annotations
 
@@ -33,7 +20,7 @@ class DeadLetter:
 class RedLocal:
     def __init__(self, *dominios: str) -> None:
         self.servidores = {d: ServidorBlueJay(d) for d in dominios}
-        self.cola: deque[tuple[str, Entrega]] = deque()  # (dominio remitente, entrega)
+        self.cola: deque[tuple[str, Entrega]] = deque()
         self.desconectados: set[str] = set()
         self.entregadas: list[tuple[str, Entrega]] = []
         self.dead_letters: list[DeadLetter] = []
@@ -42,7 +29,7 @@ class RedLocal:
         return self.servidores[dominio]
 
     def hacer[T](self, dominio: str, resultado: Resultado[T]) -> T:
-        """Encola las entregas de una operación de `dominio`, las propaga y devuelve su valor."""
+        """Propaga las entregas de una operación y devuelve su valor."""
         self.encolar(dominio, resultado.entregas)
         self.propagar()
         return resultado.valor
@@ -58,11 +45,11 @@ class RedLocal:
         self.propagar()
 
     def pendientes(self, dominio: str | None = None) -> list[tuple[str, Entrega]]:
-        """Entregas retenidas; con `dominio`, solo las que salen de ese servidor."""
+        """Entregas retenidas, opcionalmente de un solo servidor."""
         return [(r, e) for r, e in self.cola if dominio is None or r == dominio]
 
     def propagar(self) -> None:
-        """Entrega todo lo posible hasta que no quede nada que avance."""
+        """Entrega todo lo posible."""
         avanzo = True
         while avanzo:
             avanzo = False
@@ -94,7 +81,7 @@ class RedLocal:
             for uri in servidor.dependencias_pendientes():
                 origen = dominio_de(uri)
                 if origen in self.desconectados:
-                    continue  # la capa de Ray reintentará con backoff
+                    continue
                 objeto = self[origen].servir_objeto(uri, dominio) if origen in self else None
                 if objeto is None:
                     servidor.descartar_dependencia(uri)

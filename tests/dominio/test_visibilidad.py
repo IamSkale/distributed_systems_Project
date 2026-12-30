@@ -22,15 +22,14 @@ def publicacion(visibilidad):
     )
 
 
-# docs/visibilidad.md, sección 4: una fila por observador.
 @pytest.mark.parametrize(
     ("observador", "ve_publica", "ve_seguidores"),
     [
-        (BETO, True, True),  # el propio autor
-        (ANA, True, True),  # seguidor aceptado
-        (CARO, True, False),  # solicitud pendiente: no está en la lista de aceptados
-        (DANI, True, False),  # no lo sigue
-        (None, True, False),  # anónimo
+        (BETO, True, True),
+        (ANA, True, True),
+        (CARO, True, False),
+        (DANI, True, False),
+        (None, True, False),
     ],
 )
 def test_tabla_de_perfil(observador, ve_publica, ve_seguidores):

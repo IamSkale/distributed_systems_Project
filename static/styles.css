@@ -1,7 +1,4 @@
-/* ===== Paleta Blue Jay =====
-   Azul cobalto / cerúleo profundo del plumaje,
-   azul claro del pecho, blanco de las alas y negro del collar.
-*/
+/* ===== Paleta de colores ===== */
 
 :root {
     --jay-blue-deep: #0b3d91;
@@ -80,7 +77,7 @@ body {
     color: var(--jay-blue-bright);
 }
 
-/* Dominio de este dispositivo, cuando la web atiende uno solo (Entrega 2, G.4). */
+/* Dominio de este servidor */
 .sidebar-dominio {
     margin-top: 0.35rem;
     font-size: 0.85rem;
@@ -309,40 +306,12 @@ body {
     font-weight: 900;
 }
 
-/* Comentarios */
-
-.comment-btn.active {
-    background: var(--jay-blue-deep);
-    border-color: var(--jay-black);
-    color: var(--jay-white);
-}
-
 /* Republicar */
 
 .repost-btn.active {
     background: var(--jay-blue-light);
     border-color: var(--jay-black);
     color: var(--jay-black);
-}
-
-/* Animación pop */
-
-.action-btn.pop {
-    animation: pop 0.3s ease;
-}
-
-@keyframes pop {
-    0% {
-        transform: scale(1);
-    }
-
-    50% {
-        transform: scale(1.15);
-    }
-
-    100% {
-        transform: scale(1);
-    }
 }
 
 /* ===== Menú móvil ===== */
@@ -688,7 +657,7 @@ body {
     }
 }
 
-/* ===== Selector de servidor y usuario (sin inicio de sesión, Entrega 1) ===== */
+/* ===== Selector de servidor y usuario ===== */
 
 .session-bar {
     display: flex;
@@ -766,7 +735,7 @@ body {
     cursor: not-allowed;
 }
 
-/* ===== Panel de servidores (D14: desconectar / reconectar) ===== */
+/* ===== Panel de servidores ===== */
 
 .server-list {
     display: grid;
@@ -815,7 +784,7 @@ body {
 .server-row button {
     margin-left: auto;
 }
-/* ===== Entrega 2: sesión, explorar, pares (D22, D26-D29) ===== */
+/* ===== Sesión, explorar y estado de los servidores ===== */
 
 .session-user {
     display: flex;

@@ -1,4 +1,4 @@
-"""Fixtures para probar la Etapa D con actores de Ray reales (sin mocks)."""
+"""Preparación de las pruebas con actores de Ray."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _cluster_ray() -> Iterable[None]:
 
 @pytest.fixture
 def namespace() -> str:
-    """Un namespace distinto por prueba: los mismos dominios no chocan entre pruebas."""
+    """Un namespace distinto por prueba."""
     return f"prueba-{uuid.uuid4()}"
 
 
@@ -42,12 +42,11 @@ def crear_servidores(namespace: str, config: ConfigRay) -> Iterable:
 
     yield _crear
 
-    # Libera los actores entre pruebas: el EntregadorActor de cada servidor no queda
-    # referenciado por nombre, así que hay que pedirle al ServidorActor que lo mate.
+    # Libera los actores al terminar cada prueba.
     for servidores in creados:
         for actor in servidores.values():
             try:
                 ray.get(actor.destruir.remote())
-            except Exception:  # noqa: BLE001 - mejor esfuerzo al limpiar
+            except Exception:  # noqa: BLE001
                 pass
             ray.kill(actor)
