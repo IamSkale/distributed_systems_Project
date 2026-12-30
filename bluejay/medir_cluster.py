@@ -122,15 +122,15 @@ async def medir_corte_real(
     servidor = servidores[destino]
     base = await _publicaciones(servidor)
     input(
-        f"\n>>> Apagá o desconectá el dispositivo de {destino} (o `uv run ray stop` en él) "
-        "y presioná Enter… "
+        f"\n>>> Apaga o desconecta el dispositivo de {destino} (o `uv run ray stop` en él) "
+        "y presiona Enter… "
     )
     caida = time.perf_counter()
     for i in range(k):
         await servidores[origen].llamar.remote("publicar", "autor", f"con {destino} caído {i}")
     input(
-        f">>> Volvé a unir ese dispositivo al clúster (`uv run ray start --address=... "
-        f"--resources='{{\"{recurso_de(destino)}\": 10}}'`) y presioná Enter… "
+        f">>> Vuelve a unir ese dispositivo al clúster (`uv run ray start --address=... "
+        f"--resources='{{\"{recurso_de(destino)}\": 10}}'`) y presiona Enter… "
     )
     vuelta = time.perf_counter()
 
@@ -202,12 +202,12 @@ def informe(
         "- Servidores de medición y nodo de cada uno:",
         *(f"  - `{d}`: {ip}" for d, ip in nodos.items()),
         f"- Detector: *ping* cada {config.periodo_detector:g} s, caído tras "
-        f"{config.fallos_caida} fallos. Persistencia activada (D20).",
+        f"{config.fallos_caida} fallos. Persistencia activada.",
         "",
         "## Cómo se mide",
         "",
         "Con **un solo reloj**: el de este proceso (`time.perf_counter`, monotónico). Nunca se "
-        "restan horas de dos dispositivos (D31, Conf. 6). Cada tiempo va desde que este "
+        "restan horas de dos dispositivos. Cada tiempo va desde que este "
         "proceso pide la acción hasta que **observa** el efecto consultando al destino, así "
         "que incluye una consulta de ida y vuelta: es una cota superior del retardo real. El "
         "RTT de la tabla 1 da la escala de esa consulta.",
@@ -216,15 +216,15 @@ def informe(
         "",
         *_tabla(rtt),
         "",
-        f"## 2. Propagación: `{origen}` publica de a una",
+        f"## 2. Propagación: `{origen}` publica de una en una",
         "",
         *_tabla(propagacion),
         "",
-        "Incluye: `publicar` en el origen (con su escritura en SQLite, D20), el paso por el "
+        "Incluye: `publicar` en el origen (con su escritura en SQLite), el paso por el "
         "*outbox* y el entregador, la llamada al `inbox` del destino (con la verificación de "
-        "la firma, D24, y su propia escritura) y la consulta de este proceso que lo observa.",
+        "la firma y su propia escritura) y la consulta de este proceso que lo observa.",
         "",
-        f"## 3. Desconexión simulada de `{destino}` (`set_online`, D14)",
+        f"## 3. Desconexión simulada de `{destino}` (`set_online`)",
         "",
         "| Offline | K | Llegaron | Convergencia desde la reconexión |",
         "|---|---|---|---|",
@@ -235,7 +235,7 @@ def informe(
         lineas += [
             f"## 4. Corte real del dispositivo de `{destino}`",
             "",
-            "| Fuera del clúster | K | Llegaron | Servidor responde tras volver (D21) | "
+            "| Fuera del clúster | K | Llegaron | Servidor responde tras volver | "
             "Convergencia tras volver |",
             "|---|---|---|---|---|",
             *(
@@ -245,7 +245,7 @@ def informe(
             ),
             "",
             "La recuperación incluye que el GCS note que el nodo volvió, que Ray reinicie el "
-            "actor en él y que el constructor cargue el estado de SQLite (D21).",
+            "actor en él y que el constructor cargue el estado de SQLite.",
             "",
         ]
     return "\n".join(lineas)
@@ -291,14 +291,14 @@ async def _medir(args: argparse.Namespace, servidores, config: ConfigRay, comand
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Mediciones entre dispositivos (D31)")
+    parser = argparse.ArgumentParser(description="Mediciones entre dispositivos")
     parser.add_argument(
         "--nodos",
         nargs="+",
         default=["alpha", "beta", "gamma"],
         help="etiquetas de los nodos (el recurso de cada uno es bluejay_<etiqueta>)",
     )
-    parser.add_argument("--n", type=int, default=50, help="publicaciones de a una")
+    parser.add_argument("--n", type=int, default=50, help="publicaciones de una en una")
     parser.add_argument("--offline", type=float, nargs="*", default=[2.0, 5.0, 10.0])
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--manual", action="store_true", help="incluir el corte real guiado")

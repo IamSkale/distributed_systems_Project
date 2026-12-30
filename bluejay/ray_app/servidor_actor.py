@@ -358,14 +358,14 @@ class ServidorActor:
         if not self._config.exigir_firmas:
             return
         if not firma:
-            raise ActividadInvalida("La actividad no viene firmada (D24)")
+            raise ActividadInvalida("La actividad no viene firmada")
         mensaje = canonico(actividad, remitente, self._dominio, seq)
         clave = self._claves.get(remitente)
         if clave is not None and verificar(clave, mensaje, firma):
             return
         clave = await self._pedir_clave(remitente)
         if not verificar(clave, mensaje, firma):
-            raise ActividadInvalida(f"Firma inválida: la actividad no es de {remitente} (D24)")
+            raise ActividadInvalida(f"Firma inválida: la actividad no es de {remitente}")
 
     # --- Reconciliación ---------------------------------------------------------
 

@@ -409,7 +409,7 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 
 **Alternativas.**
 - *Una tabla por entidad:* cada operación escribiría solo lo que cambia, pero el núcleo dejaría de ser Python puro o habría que duplicar el modelo. Queda para cuando el costo moleste.
-- *Guardar cada tanto (snapshots):* más barato, pero se confirman operaciones que un *crash* borra.
+- *Guardar cada cierto tiempo (snapshots):* más barato, pero se confirman operaciones que un *crash* borra.
 
 **Consecuencias.**
 - El costo de cada escritura crece con el tamaño del estado, además de un `fsync`: unos 2 ms con 100 publicaciones y unos 10 ms con 1000 en la máquina de desarrollo (`mediciones.md`, sección 3). Con decenas de miles convendría pasar a tablas por entidad.
@@ -427,7 +427,7 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 - Los dos actores son `detached` con `max_restarts=-1`. Como piden el recurso de su dominio (D19), Ray los reinicia **solo en su dispositivo**, cuando vuelve al clúster.
 - El constructor del servidor carga el estado, suma uno a su **encarnación** (que usará el detector de fallos, D22) y retoma el *outbox* y las dependencias pendientes (D12).
 - El entregador confirma cada entrega terminada (entregada o *dead letter*) y el servidor borra la fila.
-- Cada lote lleva el último `id` que el servidor cree entregado al entregador, y este responde con el último que aceptó. Si no coinciden, el servidor sigue desde el valor recibido. Un entregador recién reiniciado responde 0 y recibe todo lo no confirmado; uno que sobrevivió no encola nada dos veces. El servidor lo comprueba cada `periodo_outbox` (1 s).
+- Cada lote lleva el último `id` que el servidor cree entregado al entregador, y este responde con el último que aceptó. Si no coinciden, el servidor sigue desde el valor recibido. Un entregador que se acaba de reiniciar responde 0 y recibe todo lo no confirmado; uno que sobrevivió no encola nada dos veces. El servidor lo comprueba cada `periodo_outbox` (1 s).
 
 **Alternativas.** *Confirmar antes de entregar* (*at-most-once*): evita duplicados, pero un *crash* pierde entregas.
 
@@ -587,7 +587,7 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 
 **Contexto.**
 - Una cola o un registro sin límite es un anti-patrón: se acumula hasta agotar la memoria (Conf. 3).
-- La deduplicación necesita una **ventana**, no memoria infinita: alcanza con recordar los IDs mientras alguno pueda volver a llegar (Conf. 4).
+- La deduplicación necesita una **ventana**, no memoria infinita: basta con recordar los IDs mientras alguno pueda volver a llegar (Conf. 4).
 
 **Decisión.**
 - Las *dead letters* tienen tope (1000 por servidor; se olvidan las más viejas, pero se cuentan todas).

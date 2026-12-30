@@ -78,7 +78,7 @@ La federada no es "toda la red": es lo que llegó a este servidor porque alguno 
 - Es un **orden de presentación**. La hora de pared no prueba qué ocurrió antes (Conf. 6). Las dependencias se garantizan con otros mecanismos (sección 7).
 - Una publicación que llega tarde (por ejemplo, tras una desconexión o por reconciliación, D23) aparece en su lugar cronológico, no arriba de todo.
 - Editar una publicación no cambia su lugar: se ordena por cuándo se publicó (D25).
-- **Paginación (D28):** todas las líneas se piden de a páginas. "Cargar más" pide lo que va **después** del último elemento mostrado (su clave de orden, el *cursor*), no "a partir del elemento 20": así, si mientras tanto llegan publicaciones nuevas arriba, la página siguiente no salta ni repite elementos. Una publicación que llega tarde con una hora vieja aparece en su lugar, que puede ser una página ya leída.
+- **Paginación (D28):** todas las líneas se piden por páginas. "Cargar más" pide lo que va **después** del último elemento mostrado (su clave de orden, el *cursor*), no "a partir del elemento 20": así, si mientras tanto llegan publicaciones nuevas arriba, la página siguiente no salta ni repite elementos. Una publicación que llega tarde con una hora vieja aparece en su lugar, que puede ser una página ya leída.
 
 ---
 

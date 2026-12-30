@@ -25,7 +25,7 @@ Cada escenario tiene una prueba con actores de Ray en `tests/federacion/` y, cua
 |---|---|---|---|
 | De transporte | `ServidorNoDisponible`, `RayActorError`, `ServidorDesconocido`, *timeout* | Reintenta con *backoff*; tras el máximo de intentos, *dead letter*. Si el detector ve caído al destino, no cuenta el intento y espera (D22) | No es culpa de la actividad: puede funcionar más tarde (Conf. 4) |
 | Rechazo del receptor | `ActividadInvalida` (también una firma inválida, D24) | *Dead letter* directa, sin reintentos | Reintentar no la arregla: es una *poison pill* (Conf. 4) |
-| Inesperado | cualquier otra excepción del receptor | *Dead letter* directa ("error inesperado") | Igual que una *poison pill*: si no, la cola de ese destino quedaría trabada |
+| Inesperado | cualquier otra excepción del receptor | *Dead letter* directa ("error inesperado") | Igual que una *poison pill*: si no, la cola de ese destino quedaría bloqueada |
 
 **Valores** (`ConfigRay`): 6 intentos con esperas de 1, 2, 4, 8 y 16 s (31 s en total antes de rendirse), *timeout* de 2 s por llamada y cola de 1000 actividades por destino. En producción las esperas serían de minutos a horas (D6). Las pruebas usan valores más cortos (`config_pruebas`, `config_paciente`).
 
@@ -135,7 +135,7 @@ Rendirse es una decisión deliberada. Reintentar para siempre haría crecer la m
 
 **Qué pasa.** Hay dos defensas (D7):
 1. **Deduplicación por ID de actividad.** Alpha guarda los IDs procesados. Un ID repetido se responde como éxito, sin volver a ejecutarse. Hay que responder éxito: si se respondiera error, el emisor reintentaría para siempre.
-2. **Handlers idempotentes.** Un `Create` con otro ID pero de una publicación que ya existe no crea otra copia. Esto cubre el caso en que el registro de IDs no alcanza (por ejemplo, si se perdiera al reiniciar el actor, D3).
+2. **Handlers idempotentes.** Un `Create` con otro ID pero de una publicación que ya existe no crea otra copia. Esto cubre el caso en que el registro de IDs no es suficiente (por ejemplo, si se perdiera al reiniciar el actor, D3).
 
 *Exactly-once* no es una propiedad de la red: se construye con *at-least-once* más idempotencia y deduplicación en el receptor (Conf. 4).
 
@@ -153,7 +153,7 @@ Rendirse es una decisión deliberada. Reintentar para siempre haría crecer la m
 1. Gamma **acepta** el `Announce`: le confirma la entrega a alpha y lo guarda en **pendientes por dependencia**. Rechazarlo para que alpha reintente trabaría toda la cola de alpha hacia gamma por culpa de un tercero (D6).
 2. Gamma le pide el original a beta con `obtener_objeto` (*pull*, Conf. 5). Beta no responde, así que gamma reintenta con *backoff*, cada original por separado, sin frenar a los demás.
 3. Mientras tanto, lo demás que alpha le entrega a gamma sigue pasando: la dependencia pendiente no bloquea la cola.
-4. Cuando beta vuelve, gamma obtiene el original, lo guarda y recién entonces la republicación entra al inicio de Caro.
+4. Cuando beta vuelve, gamma obtiene el original, lo guarda y solo entonces la republicación entra al inicio de Caro.
 
 **Qué ve el usuario.**
 - Mientras falta el original, Caro **no ve la republicación**, pero sí lo demás que publica Ana.
@@ -212,7 +212,7 @@ Si la publicación es pública, alpha guarda una copia que nadie ve. Si es "solo
 
 **Qué pasa.** Beta lo rechaza con `ActividadInvalida`. El entregador de alpha lo manda **directo** a *dead letter*, sin reintentos, y sigue con el siguiente. Si se reintentara, fallaría siempre y trabaría la cola de alpha hacia beta: un mensaje defectuoso con reintento infinito detiene los mensajes válidos (*poison pill*, Conf. 4). La *dead letter* es la cola de cuarentena que rompe ese ciclo y deja el mensaje disponible para diagnosticarlo (Conf. 4).
 
-Lo mismo pasa con un error inesperado del receptor (un fallo interno al procesar): se trata como una *poison pill*, porque reintentar no lo arregla. Si el entregador no lo capturara, el bucle de ese destino moriría con la actividad en la cabeza y la cola quedaría trabada para siempre.
+Lo mismo pasa con un error inesperado del receptor (un fallo interno al procesar): se trata como una *poison pill*, porque reintentar no lo arregla. Si el entregador no lo capturara, el bucle de ese destino moriría con la actividad en la cabeza y la cola quedaría bloqueada para siempre.
 
 Otros motivos de rechazo: una actividad sin firma o con una firma que no verifica (D24, sección 16), una cuyo `actor` no pertenece al dominio que la entrega (D15), un `Delete` de una publicación ajena, un `Announce` de una publicación "solo seguidores" o campos obligatorios faltantes.
 
@@ -312,7 +312,7 @@ Si el *crash* ocurre **antes** de guardar, el usuario no recibió confirmación 
 1. Beta había numerado el `Delete` en su secuencia hacia alpha y lo había guardado en `enviadas` (D23).
 2. Al reconectarse, alpha reconcilia con todos sus pares: le dice a beta hasta qué número recibió todo seguido.
 3. Beta vuelve a poner en su *outbox* lo retenido después de ese número, con su número y su firma de siempre. El `Delete` llega y alpha borra la publicación.
-4. Sin reconexión de por medio, alcanza con que llegue cualquier actividad posterior de beta: alpha ve el **hueco** y pide lo que falta. Y si no llega nada más, la ronda periódica (cada 10 s) lo cubre.
+4. Sin reconexión de por medio, basta con que llegue cualquier actividad posterior de beta: alpha ve el **hueco** y pide lo que falta. Y si no llega nada más, la ronda periódica (cada 10 s) lo cubre.
 
 **Fuera de la ventana.** Beta retiene hasta 1000 actividades por destino y hasta 7 días (D30). Si lo pedido ya no está, beta informa desde qué número retiene; alpha da lo anterior por perdido, lo cuenta y lo muestra en Configuración.
 

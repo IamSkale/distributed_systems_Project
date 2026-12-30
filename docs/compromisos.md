@@ -48,10 +48,10 @@ Qué queda disponible según qué falla (D19):
 
 | Carga | Retardo p50 | Retardo p95 |
 |---|---|---|
-| De a una | ~3 ms | ~5 ms |
+| De una en una | ~3 ms | ~5 ms |
 | Ráfaga de 500 | ~0,4 s | ~0,65 s |
 
-**Lectura.** Sin cola, una publicación tarda lo que dos llamadas entre actores. En ráfaga, cada una espera a todas las anteriores hacia el mismo destino: el orden se paga en retardo cuando la carga supera el ritmo de entrega. Entre dispositivos, cada llamada agrega la latencia de la red (el RTT de `mediciones_cluster.md`), así que el retardo de a una crece con la red, pero la forma es la misma.
+**Lectura.** Sin cola, una publicación tarda lo que dos llamadas entre actores. En ráfaga, cada una espera a todas las anteriores hacia el mismo destino: el orden se paga en retardo cuando la carga supera el ritmo de entrega. Entre dispositivos, cada llamada agrega la latencia de la red (el RTT de `mediciones_cluster.md`), así que el retardo de una en una crece con la red, pero la forma es la misma.
 
 El núcleo **no depende** de ese orden: tolera el desorden con deduplicación, *tombstones*, espera de dependencias y versiones (D7, D12, D13, D25). Eso es lo que permite que la reconciliación (D23) traiga lo perdido fuera de orden sin romper nada.
 
@@ -141,7 +141,7 @@ Ninguna de estas inconsistencias **viola una garantía documentada**: o se resue
 | Decisión | A favor | En contra | Evidencia |
 |---|---|---|---|
 | Entrega asíncrona (D4) | Publicar no espera; un caído no frena a nadie | Consistencia eventual | `mediciones.md` 2: alpha no se entera del corte de gamma |
-| FIFO por destino (D6) | Un `Delete` no adelanta a su `Create` | En ráfaga, el retardo se acumula | `mediciones.md` 1: 3 ms de a una, 0,4 s en ráfaga |
+| FIFO por destino (D6) | Un `Delete` no adelanta a su `Create` | En ráfaga, el retardo se acumula | `mediciones.md` 1: 3 ms de una en una, 0,4 s en ráfaga |
 | Detector (D22) | Sin pérdidas por cortes largos; convergencia < 1 s | *Pings* N², falsas sospechas | `mediciones.md` 2 |
 | Reconciliación (D23) | Lo perdido vuelve, también un `Delete` | Disco en el origen, ventana finita | `tests/federacion/test_reconciliacion.py` |
 | *Fan-out* al escribir + *shared inbox* (D5, D8) | Leer es barato; entregas por servidor, no por seguidor | Escritura y estado más grandes | `mediciones.md` 3 |

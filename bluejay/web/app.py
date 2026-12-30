@@ -220,7 +220,7 @@ def crear_app(
         # La operación pudo haberse aplicado igual: solo se sabe que no hubo respuesta.
         return JSONResponse(
             status_code=503,
-            content={"detail": "El servidor tardó demasiado en responder. Revisá si se aplicó."},
+            content={"detail": "El servidor tardó demasiado en responder. Revisa si se aplicó."},
         )
 
     async def no_autorizado(_: Request, exc: NoAutorizado) -> JSONResponse:
@@ -245,9 +245,9 @@ def crear_app(
             return
         sesion = sesion_de(request)
         if sesion is None:
-            raise NoAutorizado("Iniciá sesión para continuar")
+            raise NoAutorizado("Inicia sesión para continuar")
         if (sesion.dominio, sesion.username) != (dominio, username):
-            raise NoAutorizado("Solo podés actuar como vos mismo", estado=403)
+            raise NoAutorizado("Solo puedes actuar con tu propio usuario", estado=403)
 
     def observador(request: Request, dominio: str, visto_por: str | None) -> str | None:
         """Usuario que está mirando."""
@@ -345,7 +345,7 @@ def crear_app(
     async def registrar(dominio: str, cuerpo: NuevoUsuario) -> dict[str, Any]:
         """Crea un usuario sin contraseña."""
         if exigir_sesion:
-            raise NoAutorizado("Registrate con contraseña en /api/{dominio}/registro", 403)
+            raise NoAutorizado("Regístrate con contraseña en /api/{dominio}/registro", 403)
         usuario = await backend.llamar(
             dominio, "registrar_usuario", cuerpo.username, cuerpo.nombre, cuerpo.protegida
         )

@@ -20,20 +20,20 @@ Restar horas de pared de procesos distintos solo es válido porque los tres serv
 
 ## 1. Propagación sin fallos
 
-Ana (alpha) y Caro (gamma) siguen a Beto (beta). **De a una:** Beto publica y el script espera a que llegue a los dos servidores antes de la siguiente. **En ráfaga:** las N publicaciones se piden a beta a la vez, sin esperar ninguna.
+Ana (alpha) y Caro (gamma) siguen a Beto (beta). **De una en una:** Beto publica y el script espera a que llegue a los dos servidores antes de la siguiente. **En ráfaga:** las N publicaciones se piden a beta a la vez, sin esperar ninguna.
 
 | Modo | Destino | n | Promedio | p50 | p95 | Máximo |
 |---|---|---|---|---|---|---|
-| De a una | alpha.local | 100 | 3.2 ms | 2.7 ms | 5.3 ms | 11.6 ms |
-| De a una | gamma.local | 100 | 3.1 ms | 2.8 ms | 4.8 ms | 8.6 ms |
+| De una en una | alpha.local | 100 | 3.2 ms | 2.7 ms | 5.3 ms | 11.6 ms |
+| De una en una | gamma.local | 100 | 3.1 ms | 2.8 ms | 4.8 ms | 8.6 ms |
 | Ráfaga | alpha.local | 500 | 371.1 ms | 382.0 ms | 643.9 ms | 675.5 ms |
 | Ráfaga | gamma.local | 500 | 402.6 ms | 414.1 ms | 678.6 ms | 699.6 ms |
 
-Beta aceptó las 500 publicaciones de la ráfaga en 0.53 s (948 por segundo): el actor atiende sus llamadas de a una (Conf. 2), así que la ráfaga no entra a las colas de golpe. Llegaron completas a los dos destinos en 1.23 s (407 por segundo).
+Beta aceptó las 500 publicaciones de la ráfaga en 0.53 s (948 por segundo): el actor atiende sus llamadas de una en una (Conf. 2), así que la ráfaga no entra a las colas de golpe. Llegaron completas a los dos destinos en 1.23 s (407 por segundo).
 
 **Lectura.**
-- **De a una**, el retardo es el costo de las dos llamadas entre actores (servidor → entregador → `inbox` del receptor) más el procesamiento. Ninguna espera en cola.
-- **En ráfaga**, cada cola por destino entrega de a una: solo se intenta la cabeza (D6). Mientras beta publica más rápido de lo que una cola entrega, la diferencia se acumula como atraso: las primeras publicaciones llegan en milisegundos y las siguientes esperan a todas las anteriores hacia el mismo destino. El retardo crece hasta que los dos ritmos se igualan. Es el precio del orden FIFO por destino (orden por clave, Conf. 4). Las dos colas (beta → alpha y beta → gamma) avanzan en paralelo, por eso los dos destinos tienen retardos parecidos.
+- **De una en una**, el retardo es el costo de las dos llamadas entre actores (servidor → entregador → `inbox` del receptor) más el procesamiento. Ninguna espera en cola.
+- **En ráfaga**, cada cola por destino entrega de una en una: solo se intenta la cabeza (D6). Mientras beta publica más rápido de lo que una cola entrega, la diferencia se acumula como atraso: las primeras publicaciones llegan en milisegundos y las siguientes esperan a todas las anteriores hacia el mismo destino. El retardo crece hasta que los dos ritmos se igualan. Es el precio del orden FIFO por destino (orden por clave, Conf. 4). Las dos colas (beta → alpha y beta → gamma) avanzan en paralelo, por eso los dos destinos tienen retardos parecidos.
 - En un solo nodo, los actores de los tres servidores comparten las mismas CPU: los ritmos de la ráfaga dependen de la máquina y no son los de un despliegue real.
 - La cola acotada (D6) pone un techo: con más de 1000 pendientes hacia un destino, lo nuevo va a *dead letter* en lugar de seguir acumulando retardo y memoria (Conf. 3).
 

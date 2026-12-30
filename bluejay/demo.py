@@ -161,7 +161,7 @@ async def recorrer_guion(demo: Demo) -> None:
     # 6 -------------------------------------------------------------------------------
     await demo.paso("Ana republica -> Caro la ve en gamma")
     await demo.llamar(ALPHA, "republicar", "ana", hola.uri)
-    demo.nota("gamma no tiene el original: guarda el Announce y se lo pide a beta (D12)")
+    demo.nota("gamma no tiene el original: guarda el Announce y se lo pide a beta")
 
     async def caro_ve_la_republicacion() -> bool:
         return hola.uri in await demo.uris_inicio(GAMMA, "caro")
@@ -193,7 +193,7 @@ async def recorrer_guion(demo: Demo) -> None:
     # 8 -------------------------------------------------------------------------------
     await demo.paso("Beto elimina la primera publicación -> desaparece en alpha y gamma")
     await demo.llamar(BETA, "eliminar", "beto", hola.uri)
-    demo.nota("el Delete va a alpha (la recibió) y a gamma (la pidió) (D13)")
+    demo.nota("el Delete va a alpha (la recibió) y a gamma (la pidió)")
 
     async def desaparecio_en_ambos() -> bool:
         en_alpha = hola.uri in await demo.uris_inicio(ALPHA, "ana")
@@ -206,7 +206,7 @@ async def recorrer_guion(demo: Demo) -> None:
     # 9 -------------------------------------------------------------------------------
     await demo.paso("gamma se desconecta -> Ana publica -> gamma se reconecta")
     await gamma.set_online.remote(False)
-    demo.nota("gamma offline: no recibe actividades, pero sus usuarios siguen operando (D14)")
+    demo.nota("gamma offline: no recibe actividades, pero sus usuarios siguen operando")
     mientras = await demo.llamar(ALPHA, "publicar", "ana", "Publicado con gamma desconectado")
 
     async def alpha_reintenta() -> bool:
@@ -246,7 +246,7 @@ async def recorrer_guion(demo: Demo) -> None:
     for descripcion, segundos in demo.retardos:
         demo.imprimir(f"  {descripcion:<{ancho}}  {segundos * 1000:8.0f} ms")
     demo.nota("con reintentos cada 1, 2, 4, 8 y 16 s, la convergencia de gamma depende de")
-    demo.nota("cuánto estuvo offline: espera al próximo reintento de alpha (D6)")
+    demo.nota("cuánto estuvo offline: espera al próximo reintento de alpha")
 
 
 async def _esperar_enter() -> None:
@@ -259,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         from bluejay.demo_cluster import main as main_cluster
 
         return main_cluster([a for a in argv if a != "--cluster"])
-    parser = argparse.ArgumentParser(description="Guion de la demo de Blue Jay (Entrega 1)")
+    parser = argparse.ArgumentParser(description="Guion de la demo de Blue Jay")
     parser.add_argument(
         "--pausa", action="store_true", help="esperar Enter entre un paso y el siguiente"
     )

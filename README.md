@@ -62,7 +62,7 @@ uv run python -m bluejay.demo --pausa   # espera Enter entre un paso y el siguie
 uv run python -m bluejay.demo --cluster # guion de la Entrega 2 en el clúster real (respaldo de la demo)
 ```
 
-Levanta `alpha.local`, `beta.local` y `gamma.local` como actores de Ray (no hay opción de correrlo sobre `BackendLocal`: es la prueba de que la capa de Ray funciona de punta a punta) y recorre los diez pasos del guion: seguir una cuenta protegida, publicar, republicar entre tres servidores, "solo seguidores", eliminar y desconectar un servidor. En cada paso imprime las líneas de tiempo de Ana, Beto y Caro y cuánto tardó cada propagación. Si un efecto no llega a tiempo, termina con error: por sí solo es la prueba de que todo funciona sobre Ray.
+Levanta `alpha.local`, `beta.local` y `gamma.local` como actores de Ray (no hay opción de correrlo sobre `BackendLocal`: es la prueba de que la capa de Ray funciona de extremo a extremo) y recorre los diez pasos del guion: seguir una cuenta protegida, publicar, republicar entre tres servidores, "solo seguidores", eliminar y desconectar un servidor. En cada paso imprime las líneas de tiempo de Ana, Beto y Caro y cuánto tardó cada propagación. Si un efecto no llega a tiempo, termina con error: por sí solo es la prueba de que todo funciona sobre Ray.
 
 ### Mediciones
 
@@ -72,7 +72,7 @@ uv run python -m bluejay.medir --secuencial 20 --rafaga 100 --offline 2 5   # ve
 uv run python -m bluejay.medir --cluster [--manual]   # entre dispositivos: docs/mediciones_cluster.md
 ```
 
-En un nodo mide el retardo de propagación (de a una y en ráfaga), la convergencia tras desconectar gamma 2 a 40 s con solo reintentos y con detector y reconciliación, y los costos de guardar, firmar y del *fan-out*. Con `--cluster` mide entre los dispositivos del clúster con el reloj de un solo proceso (D31); `--manual` agrega un corte real guiado. Ver [docs/mediciones.md](docs/mediciones.md) y [docs/despliegue.md](docs/despliegue.md).
+En un nodo mide el retardo de propagación (de una en una y en ráfaga), la convergencia tras desconectar gamma 2 a 40 s con solo reintentos y con detector y reconciliación, y los costos de guardar, firmar y del *fan-out*. Con `--cluster` mide entre los dispositivos del clúster con el reloj de un solo proceso (D31); `--manual` agrega un corte real guiado. Ver [docs/mediciones.md](docs/mediciones.md) y [docs/despliegue.md](docs/despliegue.md).
 
 ### API web y frontend
 
@@ -97,14 +97,14 @@ Con `BackendRay`, una acción puede tardar un poco más en verse reflejada en ot
 
 ### Probarlo con la interfaz gráfica
 
-Con `bluejay.web` la web está en **modo abierto** (`docs/api.md`, "Conceptos"): arriba de la navegación hay un selector de **servidor** y **usuario** — ahí elegís quién sos en cada momento. (Con `bluejay.nodo`, en cambio, se entra con contraseña.)
+Con `bluejay.web` la web está en **modo abierto** (`docs/api.md`, "Conceptos"): arriba de la navegación hay un selector de **servidor** y **usuario** — ahí se elige qué usuario ser en cada momento. (Con `bluejay.nodo`, en cambio, se entra con contraseña.)
 
 Un recorrido para ver la federación funcionando de verdad, con los datos de ejemplo:
 
 1. Arrancar `uv run python -m bluejay.web` (o con `BLUEJAY_BACKEND=ray`) y abrir `http://127.0.0.1:8000/`.
 2. Elegir `alpha.local` / `ana`: en su inicio aparece la publicación pública de Beto (porque Ana lo sigue) y su propia republicación de esa misma publicación.
 3. Cambiar a `beta.local` / `beto`: sus dos publicaciones, una con el candado de "solo seguidores" (y el botón de republicar deshabilitado en esa).
-4. En **Buscar**, escribir `@caro@gamma.local` y apretar "Seguir" (como Beto). Como Caro no es una cuenta protegida, queda aceptado al toque.
+4. En **Buscar**, escribir `@caro@gamma.local` y pulsar "Seguir" (como Beto). Como Caro no es una cuenta protegida, queda aceptado de inmediato.
 5. Cambiar a `gamma.local` / `caro`: en su inicio aparece la republicación de Ana, con el banner "Ana republicó".
 6. En **Configuración**, desconectar `beta.local`. Volver a `beta.local` / `beto` y publicar algo: funciona igual (lo local no depende de la red, D14). En **Configuración** de nuevo, el contador de "pendientes" de `beta.local` sube. Reconectarlo y ver que vuelve a 0 (se entregó).
 7. Pedir seguir a `beto` (protegido) desde otro usuario y aceptar/rechazar la solicitud en **Solicitudes**.

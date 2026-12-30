@@ -33,7 +33,7 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
 - **Identificadores:** los usuarios se identifican con su *handle* `@usuario@servidor`, que también vale sin la `@` inicial o como URI (`https://alpha.local/users/ana`). Las publicaciones, con su URI (`https://beta.local/posts/<uuid>`); como contiene `/`, va siempre **en el cuerpo**, no en la ruta.
 - **Fechas:** texto ISO 8601 en UTC (`2026-11-23T21:51:05.894575Z`). El frontend las formatea ("Hace 2 h").
 - **Consistencia eventual:** una acción en un servidor llega a los demás después. Con `BackendLocal` es casi inmediata; con Ray hay retardo real, así que **el frontend debe volver a pedir las líneas** (al enfocar la pestaña o cada pocos segundos) en vez de suponer que ya están al día.
-- **Errores:** `{"detail": "mensaje"}` con `404` (no existe o no se puede ver), `400` (operación no permitida: texto vacío o de más de 500 caracteres, republicar algo "solo seguidores", una "directa" sin menciones, seguir a alguien con un bloqueo de por medio, un cursor mal formado, usuario repetido…), `401`/`403` (sesión, D29), `503` (el servidor no pudo guardar, D20, o tardó demasiado en responder, D17) o `422` (cuerpo mal formado).
+- **Errores:** `{"detail": "mensaje"}` con `404` (no existe o no se puede ver), `400` (operación no permitida: texto vacío o de más de 500 caracteres, republicar algo "solo seguidores", una "directa" sin menciones, seguir a alguien con un bloqueo de por medio, un cursor mal formado, usuario repetido…), `401`/`403` (sesión, D29), `503` (el servidor no pudo guardar, D20, no está disponible o tardó demasiado en responder, D17) o `422` (cuerpo mal formado).
 
 ## Formatos
 

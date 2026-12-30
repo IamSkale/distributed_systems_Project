@@ -51,7 +51,7 @@ async def recorrer_guion(demo: DemoCluster) -> None:
     """Recorre los pasos de la demo."""
     a, b, g = demo.alpha, demo.beta, demo.gamma
 
-    await demo.paso("Cada servidor en su dispositivo (D19)")
+    await demo.paso("Cada servidor en su dispositivo")
     for dominio, servidor in demo.servidores.items():
         nodo = await servidor.nodo.remote()
         ip = next((n["NodeManagerAddress"] for n in ray.nodes() if n["NodeID"] == nodo), "?")
@@ -91,10 +91,10 @@ async def recorrer_guion(demo: DemoCluster) -> None:
     async def caro_la_ve() -> bool:
         return hola.uri in await demo.uris_inicio(g, "caro")
 
-    await demo.esperar(f"Announce a {g} + original pedido a {b} (D12)", caro_la_ve)
+    await demo.esperar(f"Announce a {g} + original pedido a {b}", caro_la_ve)
     await demo.mostrar_lineas()
 
-    await demo.paso("Beto edita la publicación -> la edición llega a alpha y gamma (D25)")
+    await demo.paso("Beto edita la publicación -> la edición llega a alpha y gamma")
     await demo.llamar(b, "editar", "beto", hola.uri, "Hola desde beta (editado)")
 
     async def editada_en_ambos() -> bool:
@@ -117,7 +117,7 @@ async def recorrer_guion(demo: DemoCluster) -> None:
         raise GuionFallido("Caro ve una publicación 'solo seguidores' de Beto")
     await demo.mostrar_lineas()
 
-    await demo.paso("Caro bloquea a Ana -> Ana deja de ver el perfil de Caro (D26)")
+    await demo.paso("Caro bloquea a Ana -> Ana deja de ver el perfil de Caro")
     await demo.llamar(g, "publicar", "caro", "Algo de Caro")
     await demo.llamar(g, "bloquear", "caro", f"@ana@{a}")
 
@@ -149,7 +149,7 @@ async def recorrer_guion(demo: DemoCluster) -> None:
     async def b_lo_ve_caido() -> bool:
         return await demo.estado_par(b, g) == "caido"
 
-    await demo.esperar(f"el detector de {b} marca caído a {g} (D22)", b_lo_ve_caido, False)
+    await demo.esperar(f"el detector de {b} marca caído a {g}", b_lo_ve_caido, False)
     nueva = await demo.llamar(b, "publicar", "beto", "Publicado con gamma caída")
     borrar = await demo.llamar(b, "publicar", "beto", "Esta se borra con gamma caída")
     await demo.llamar(b, "eliminar", "beto", borrar.uri)
@@ -167,7 +167,7 @@ async def recorrer_guion(demo: DemoCluster) -> None:
     await demo.esperar(f"{g} converge al volver", gamma_convergio)
     await demo.mostrar_lineas()
 
-    await demo.paso("Retardos observados en esta demo (un solo reloj, D31)")
+    await demo.paso("Retardos observados en esta demo (un solo reloj)")
     ancho = max(len(descripcion) for descripcion, _ in demo.retardos)
     for descripcion, segundos in demo.retardos:
         demo.imprimir(f"  {descripcion:<{ancho}}  {segundos * 1000:8.0f} ms")

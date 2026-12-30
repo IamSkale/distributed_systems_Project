@@ -39,8 +39,8 @@ BETO = "https://beta.local/users/beto"
 OFFLINE_POR_DEFECTO = (2.0, 5.0, 10.0, 20.0, 40.0)
 
 # Configuraciones que se comparan al medir una desconexión.
-SOLO_REINTENTOS = "solo reintentos (D6)"
-CON_DETECTOR = "detector + reconciliación (D22, D23)"
+SOLO_REINTENTOS = "solo reintentos"
+CON_DETECTOR = "detector + reconciliación"
 
 
 def config_entrega_1() -> ConfigRay:
@@ -196,7 +196,7 @@ async def medir_propagacion(
             resumen[dominio] = Resumen.de(list(retardos.values()))
         return resumen
 
-    # Publicaciones de a una.
+    # Publicaciones de una en una.
     secuenciales = []
     for i in range(n_secuencial):
         publicacion = await beta.llamar.remote("publicar", "beto", f"secuencial {i}")
@@ -298,14 +298,14 @@ def _entorno(config: ConfigRay) -> list[str]:
         f"- Python {platform.python_version()}, Ray {ray.__version__}, un solo nodo",
         f"- `ConfigRay`: {config.maximo_intentos} intentos con esperas de {esperas} s, "
         f"*timeout* de {config.timeout:g} s, cola de {config.tamano_cola} por destino",
-        "- Detector de fallos (D22): "
+        "- Detector de fallos: "
         + (
             "desactivado"
             if config.periodo_detector is None
             else f"*ping* cada {config.periodo_detector:g} s, caído tras "
             f"{config.fallos_caida} fallos seguidos"
         )
-        + ". Reconciliación periódica (D23): "
+        + ". Reconciliación periódica: "
         + (
             "desactivada"
             if config.periodo_reconciliacion is None or not config.reconciliar
@@ -339,28 +339,31 @@ def informe(
         "",
         "El retardo de una publicación es `recibida − publicada` de la copia que guarda el "
         "receptor. `publicada` es la hora de pared de beta al publicar y `recibida`, la del "
-        "receptor al guardarla, justo antes de insertarla en las líneas de inicio (D8). Incluye "
+        "receptor al guardarla, justo antes de insertarla en las líneas de inicio. Incluye "
         "todo el camino: encolar en el `EntregadorActor`, esperar en la cola, la llamada al "
         "`inbox` y el procesamiento en el receptor.",
         "",
         "Restar horas de pared de procesos distintos solo es válido porque los tres servidores "
         "corren en la misma máquina y comparten el reloj. Entre máquinas, la resta incluiría el "
-        "**desfase** entre sus relojes, y la hora de pared puede ajustarse o saltar (Conf. 6). "
-        "Para la prueba con varias máquinas (F.3) habría que medir desde un solo proceso con un "
+        "**desfase** entre sus relojes, y la hora de pared puede ajustarse o saltar. "
+        "Para la prueba con varias máquinas habría que medir desde un solo proceso con un "
         "reloj monotónico (ida y vuelta) o acotar el desfase sincronizando los relojes "
-        "(Cristian o Berkeley; Conf. 6). Para medir un intervalo dentro de una máquina, "
-        "Conf. 6 recomienda el reloj monotónico, no la hora de pared.",
+        "(Cristian o Berkeley). Para medir un intervalo dentro de una máquina, "
+        "conviene el reloj monotónico, no la hora de pared.",
         "",
         "## 1. Propagación sin fallos",
         "",
-        "Ana (alpha) y Caro (gamma) siguen a Beto (beta). **De a una:** Beto publica y el "
+        "Ana (alpha) y Caro (gamma) siguen a Beto (beta). **De una en una:** Beto publica y el "
         "script espera a que llegue a los dos servidores antes de la siguiente. **En ráfaga:** "
         "las N publicaciones se piden a beta a la vez, sin esperar ninguna.",
         "",
         "| Modo | Destino | n | Promedio | p50 | p95 | Máximo |",
         "|---|---|---|---|---|---|---|",
     ]
-    for modo, resumenes in (("De a una", propagacion.secuencial), ("Ráfaga", propagacion.rafaga)):
+    for modo, resumenes in (
+        ("De una en una", propagacion.secuencial),
+        ("Ráfaga", propagacion.rafaga),
+    ):
         for destino, r in resumenes.items():
             lineas.append(
                 f"| {modo} | {destino} | {r.n} | {_ms(r.promedio)} | {_ms(r.p50)} | "
@@ -373,36 +376,38 @@ def informe(
         "",
         f"Beta aceptó las {n_rafaga} publicaciones de la ráfaga en "
         f"{_s(propagacion.rafaga_aceptacion)} ({aceptadas_por_segundo:.0f} por segundo): el "
-        "actor atiende sus llamadas de a una (Conf. 2), así que la ráfaga no entra a las colas "
+        "actor atiende sus llamadas de una en una, así que la ráfaga no entra a las colas "
         f"de golpe. Llegaron completas a los dos destinos en {_s(propagacion.rafaga_duracion)} "
         f"({por_segundo:.0f} por segundo).",
         "",
         "**Lectura.**",
-        "- **De a una**, el retardo es el costo de las dos llamadas entre actores (servidor → "
+        "- **De una en una**, el retardo es el costo de las dos llamadas entre actores (servidor → "
         "entregador → `inbox` del receptor) más el procesamiento. Ninguna espera en cola.",
-        "- **En ráfaga**, cada cola por destino entrega de a una: solo se intenta la cabeza "
-        "(D6). Mientras beta publica más rápido de lo que una cola entrega, la diferencia se "
+        "- **En ráfaga**, cada cola por destino entrega de una en una: solo se intenta la cabeza. "
+        "Mientras beta publica más rápido de lo que una cola entrega, la diferencia se "
         "acumula como atraso: las primeras publicaciones llegan en milisegundos y las "
         "siguientes esperan a todas las anteriores hacia el mismo destino. El retardo crece "
         "hasta que los dos ritmos se igualan. Es el precio del orden FIFO por destino (orden "
-        "por clave, Conf. 4). Las dos colas (beta → alpha y beta → gamma) avanzan en paralelo, "
+        "por clave). Las dos colas (beta → alpha y beta → gamma) avanzan en paralelo, "
         "por eso los dos destinos tienen retardos parecidos.",
         "- En un solo nodo, los actores de los tres servidores comparten las mismas CPU: los "
         "ritmos de la ráfaga dependen de la máquina y no son los de un despliegue real.",
-        "- La cola acotada (D6) pone un techo: con más de "
+        "- La cola acotada pone un techo: con más de "
         f"{config.tamano_cola} pendientes hacia un destino, lo nuevo va a *dead letter* en lugar "
-        "de seguir acumulando retardo y memoria (Conf. 3).",
+        "de seguir acumulando retardo y memoria.",
         "",
         "## 2. Convergencia tras una desconexión",
         "",
-        "Gamma se desconecta X segundos (`set_online(False)`, D14). Apenas se desconecta, Beto "
+        "Gamma se desconecta X segundos (`set_online(False)`). Apenas se desconecta, Beto "
         "publica K veces. Después gamma se reconecta y se mide cuánto tarda en tener todo lo "
         "que le corresponde. Cada X se mide con las dos configuraciones:",
         "",
-        f"- **{SOLO_REINTENTOS}**: la Entrega 1. La columna *esperada* es lo que predice el "
-        "calendario de reintentos de D6 (`convergencia_esperada` en `bluejay/medir.py`).",
-        f"- **{CON_DETECTOR}**: la Entrega 2. Lo *esperado* es, como mucho, un período del "
-        "detector: el próximo *ping* que responde despierta al entregador.",
+        f"- **{SOLO_REINTENTOS}**: sin detector ni reconciliación. La columna "
+        "*esperada* es lo que predice el calendario de reintentos "
+        "(`convergencia_esperada` en `bluejay/medir.py`).",
+        f"- **{CON_DETECTOR}**: la configuración por defecto. Lo *esperado* es, "
+        "como mucho, un período del detector: el próximo *ping* que responde "
+        "despierta al entregador.",
         "",
         "| Modo | Offline | K | Llegaron a gamma | *Dead letters* | Convergencia esperada | "
         "Convergencia medida | Retardo a alpha (p95) |",
@@ -434,38 +439,38 @@ def informe(
         "actividad tiene su propio contador, así que la siguiente empieza su calendario desde "
         f"cero: se pierde **una por cada {calendario:g} s** de corte, no toda la cola.",
         f"- **Con detector y reconciliación:** a los {config.fallos_caida} *pings* fallidos "
-        "gamma figura caída y el entregador deja de gastar intentos (D22): no hay *dead "
+        "gamma figura caída y el entregador deja de gastar intentos: no hay *dead "
         "letters*, sin importar cuánto dure el corte. Al volver, el primer *ping* que responde "
         "despierta la cola, así que la convergencia ya no depende de en qué punto del "
         "calendario cae la reconexión. Si algo se hubiera perdido igual, la reconciliación "
-        "lo pide al reconectar (D23).",
+        "lo pide al reconectar.",
         "- **Alpha no se entera** del corte de gamma: su retardo queda en milisegundos, porque "
-        "cada destino tiene su propia cola (D6) y publicar no espera a nadie (D4).",
+        "cada destino tiene su propia cola y publicar no espera a nadie.",
         "",
         *(_seccion_costos(costos) if costos else []),
         "## 4. Compromisos",
         "",
-        "- **Disponibilidad antes que consistencia** (CAP, Conf. 1). Mientras gamma está "
+        "- **Disponibilidad antes que consistencia** (CAP). Mientras gamma está "
         "desconectado, beta y alpha siguen funcionando sin demora, y gamma también para sus "
-        "usuarios (D14). El costo es que gamma queda desactualizado: la consistencia es "
+        "usuarios. El costo es que gamma queda desactualizado: la consistencia es "
         "**eventual**, y el retardo hasta converger depende del calendario de reintentos.",
         "- **Retardo de convergencia frente a carga sobre un servidor caído.** Reintentar más "
         "seguido acorta la convergencia, pero insiste más sobre un destino que no responde. El "
-        "*backoff* exponencial (Conf. 1) espera poco ante cortes breves y cada vez más ante "
-        "cortes largos. Con los valores de producción (minutos a horas, D6) la convergencia "
+        "*backoff* exponencial espera poco ante cortes breves y cada vez más ante "
+        "cortes largos. Con los valores de producción (minutos a horas) la convergencia "
         "tras un corte largo se mediría en minutos.",
         "- **Durabilidad frente a memoria.** Rendirse tras "
         f"{config.maximo_intentos} intentos y acotar la cola evita que un destino que no vuelve "
-        "consuma memoria sin límite (Conf. 3). En la Entrega 1 eso perdía mensajes; con la "
-        "reconciliación (*push-pull*, Conf. 5; D23) se recuperan mientras sigan dentro de la "
-        "ventana de retención del origen (D30). El costo es disco en el origen y una ronda "
+        "consuma memoria sin límite. Solo con reintentos, eso pierde mensajes; con la "
+        "reconciliación (*push-pull*) se recuperan mientras sigan dentro de la "
+        "ventana de retención del origen. El costo es disco en el origen y una ronda "
         "periódica de reconciliación por par.",
         "- **Detectar antes frente a falsas sospechas.** Un *ping* más frecuente o menos "
         "fallos para declarar caído reaccionan antes, pero confunden más seguido un servidor "
-        "lento con uno caído (Conf. 5). Como el detector solo deja de gastar intentos y nunca "
+        "lento con uno caído. Como el detector solo deja de gastar intentos y nunca "
         "descarta nada, una falsa sospecha cuesta retardo, no mensajes.",
         "- **Orden frente a retardo.** El FIFO por destino garantiza que un `Delete` nunca "
-        "adelanta a su `Create` (D13), pero serializa: en ráfaga, el retardo de cada "
+        "adelanta a su `Create`, pero serializa: en ráfaga, el retardo de cada "
         "publicación incluye el de todas las anteriores hacia el mismo destino.",
         "",
     ]
@@ -479,7 +484,7 @@ def _seccion_costos(costos: Costos) -> list[str]:
         "Medidos en este proceso con un reloj monotónico, sin Ray (`bluejay/medir_costos.py`). "
         "Son medianas.",
         "",
-        "**Persistencia (D20).** Cada operación que modifica serializa el estado completo y lo "
+        "**Persistencia.** Cada operación que modifica serializa el estado completo y lo "
         "guarda en SQLite con `synchronous=FULL` (transacción + `fsync`) antes de responder:",
         "",
         "| Publicaciones en el servidor | Tamaño del estado | Serializar | Guardar | Total |",
@@ -494,16 +499,14 @@ def _seccion_costos(costos: Costos) -> list[str]:
     lineas += [
         "",
         "El costo crece con el tamaño del estado, no con lo que cambió: es el precio de "
-        "guardar el núcleo entero (D20). Para una demo con cientos de publicaciones son "
-        "milisegundos; con decenas de miles convendría pasar a tablas por entidad, como "
-        "anticipa D20.",
+        "guardar el núcleo entero. Para una demo con cientos de publicaciones son "
+        "milisegundos; con decenas de miles convendría pasar a tablas por entidad.",
         "",
-        f"**Firmas (D24).** Firmar una actividad: {f.firmar_us:.0f} µs. Verificarla: "
+        f"**Firmas.** Firmar una actividad: {f.firmar_us:.0f} µs. Verificarla: "
         f"{f.verificar_us:.0f} µs. Frente al milisegundo de una llamada entre actores, es "
         "despreciable.",
         "",
-        "**Fan-out al escribir (D5, D8).** Beto tiene N seguidores repartidos en M servidores "
-        "y publica:",
+        "**Fan-out al escribir.** Beto tiene N seguidores repartidos en M servidores y publica:",
         "",
         "| Seguidores | Servidores | Entregas con *shared inbox* | Sin él (una por seguidor) "
         "| `publicar` en el núcleo |",
@@ -518,7 +521,7 @@ def _seccion_costos(costos: Costos) -> list[str]:
         "",
         "Con *shared inbox* las entregas crecen con los **servidores**, no con los seguidores: "
         "es lo que hace viable el *fan-out* al escribir en una federación. El receptor reparte "
-        "a sus usuarios localmente (D8).",
+        "a sus usuarios localmente.",
         "",
     ]
     return lineas
@@ -549,13 +552,16 @@ async def _con_servidores(config: ConfigRay, cuerpo: Callable[[dict[str, ActorHa
 
 
 async def _medir_todo(args: argparse.Namespace, config: ConfigRay) -> str:
-    print(f"Propagación sin fallos: {args.secuencial} de a una, {args.rafaga} en ráfaga…")
+    print(f"Propagación sin fallos: {args.secuencial} de una en una, {args.rafaga} en ráfaga…")
     propagacion = await _con_servidores(
         config, lambda s: medir_propagacion(s, args.secuencial, args.rafaga)
     )
-    for modo, resumenes in (("de a una", propagacion.secuencial), ("ráfaga", propagacion.rafaga)):
+    for modo, resumenes in (
+        ("de una en una", propagacion.secuencial),
+        ("ráfaga", propagacion.rafaga),
+    ):
         for destino, r in resumenes.items():
-            print(f"  {modo:9} -> {destino}: promedio {_ms(r.promedio)}, p95 {_ms(r.p95)}")
+            print(f"  {modo:13} -> {destino}: promedio {_ms(r.promedio)}, p95 {_ms(r.p95)}")
 
     desconexiones = []
     for offline in args.offline:
@@ -592,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return main_cluster([a for a in argv if a != "--cluster"])
     parser = argparse.ArgumentParser(description="Mediciones de Blue Jay en un solo nodo")
-    parser.add_argument("--secuencial", type=int, default=100, help="publicaciones de a una")
+    parser.add_argument("--secuencial", type=int, default=100, help="publicaciones de una en una")
     parser.add_argument("--rafaga", type=int, default=500, help="publicaciones en ráfaga")
     parser.add_argument(
         "--offline",

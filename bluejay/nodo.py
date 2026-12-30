@@ -50,7 +50,7 @@ def _argumentos(argv: list[str] | None) -> argparse.Namespace:
         "--timeout-arranque",
         type=float,
         default=30.0,
-        help="segundos que se espera a que el servidor arranque (D17)",
+        help="segundos que se espera a que el servidor arranque",
     )
     return parser.parse_args(argv)
 
@@ -61,7 +61,7 @@ def _conectar(address: str, namespace: str) -> None:
     except ConnectionError as error:
         raise SystemExit(
             f"No hay un clúster de Ray en {address!r} ({error}).\n"
-            "Primero uní este dispositivo al clúster con `uv run ray start ...` "
+            "Primero une este dispositivo al clúster con `uv run ray start ...` "
             "(ver docs/despliegue.md)."
         ) from None
 
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.semilla and dominio not in SEMILLAS_POR_DOMINIO:
         raise SystemExit(
             f"No hay datos de ejemplo para {dominio!r} "
-            f"(hay para: {', '.join(SEMILLAS_POR_DOMINIO)}). Arrancá sin --semilla."
+            f"(hay para: {', '.join(SEMILLAS_POR_DOMINIO)}). Arranca sin --semilla."
         )
 
     _conectar(args.address, args.namespace)

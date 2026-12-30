@@ -472,7 +472,7 @@ class ServidorBlueJay:
         usuario = self._usuario(username)
         bloqueado = uri_desde_handle(handle)
         if bloqueado == usuario.uri:
-            raise ErrorOperacion("No te podés bloquear a vos mismo")
+            raise ErrorOperacion("No puedes bloquearte a ti mismo")
         if self._es_local(bloqueado) and self._usuario_de_uri(bloqueado) is None:
             raise NoEncontrado(f"No existe el usuario {handle!r}")
         if (usuario.uri, bloqueado) in self._bloqueos:

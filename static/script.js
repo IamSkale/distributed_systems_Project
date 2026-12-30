@@ -191,7 +191,7 @@ async function iniciarModoAbierto() {
   if (!usuarios.length) {
     sesion = { dominio, username: null };
     throw new Error(
-      `${dominio} todavía no tiene usuarios. Creá uno con "Nuevo usuario".`
+      `${dominio} todavía no tiene usuarios. Crea uno con "Nuevo usuario".`
     );
   }
 
@@ -272,7 +272,7 @@ function renderLogin(registrar = false) {
 
   setHeader(
     "Bienvenido a Blue Jay",
-    `Entrá en ${sesion.dominio} o creá una cuenta`
+    `Entra en ${sesion.dominio} o crea una cuenta`
   );
 
   view.innerHTML = `
@@ -341,7 +341,7 @@ async function salir() {
   if (modo !== "sesion") {
     activeSection = "inicio";
     await navigate("inicio");
-    notify("Elegí un servidor y un usuario arriba para seguir.", "success");
+    notify("Elige un servidor y un usuario arriba para seguir.", "success");
     return;
   }
   await api.salir();
@@ -603,7 +603,7 @@ async function renderSearch() {
   composer.hidden = true;
   paginacion = null;
 
-  setHeader("Buscar personas", "Escribí un handle para abrir su perfil");
+  setHeader("Buscar personas", "Escribe un handle para abrir su perfil");
 
   view.innerHTML = `
     <section class="card search-card">
@@ -619,7 +619,7 @@ async function renderSearch() {
       </form>
 
       <div id="search-results" class="people-list">
-        <p class="muted">Escribí un handle completo para buscar a alguien.</p>
+        <p class="muted">Escribe un handle completo para buscar a alguien.</p>
       </div>
     </section>
   `;
@@ -694,7 +694,7 @@ async function renderPersona() {
   setHeader(perfil.nombre || perfil.handle, perfil.handle);
 
   const aviso = perfil.te_bloquea
-    ? '<p class="notice">Esta persona te bloqueó: no podés ver lo que publica.</p>'
+    ? '<p class="notice">Esta persona te bloqueó: no puedes ver lo que publica.</p>'
     : perfil.bloqueado
       ? '<p class="notice">La bloqueaste: no ves lo que publica ni ella lo tuyo.</p>'
       : "";
@@ -703,7 +703,7 @@ async function renderPersona() {
     <section class="card">
       <div class="people-list">${tarjetaDePersona(perfil)}</div>
       ${aviso}
-      ${perfil.local ? "" : '<p class="muted">Usuario de otro servidor: acá solo aparece lo que este servidor recibió.</p>'}
+      ${perfil.local ? "" : '<p class="muted">Usuario de otro servidor: aquí solo aparece lo que este servidor recibió.</p>'}
     </section>
 
     ${listaPaginada(elementos, "No hay publicaciones visibles.", cargar)}
@@ -759,7 +759,7 @@ async function renderRequests() {
               `).join("")}
             </div>
           `
-          : '<p class="empty-state">No tenés solicitudes pendientes.</p>'
+          : '<p class="empty-state">No tienes solicitudes pendientes.</p>'
       }
     </section>
   `;
@@ -1083,7 +1083,7 @@ document.addEventListener("click", async event => {
 
       notify(
         resultado.estado === "accepted"
-          ? "Ahora lo seguís."
+          ? "Ahora sigues a esta persona."
           : "Solicitud enviada: espera a que la acepten.",
         "success"
       );

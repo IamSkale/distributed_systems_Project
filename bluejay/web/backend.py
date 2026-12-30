@@ -181,8 +181,8 @@ class BackendRay:
         try:
             return await asyncio.wait_for(objeto_ref, timeout=self._config.timeout)
         except RayActorError as error:
-            raise ServidorDesconocido(
-                "El servidor no responde. Probá de nuevo en unos segundos."
+            raise ServidorNoDisponible(
+                "El servidor no responde. Prueba de nuevo en unos segundos."
             ) from error
         except RayTaskError as error:
             # El texto de la excepción de Ray es el rastro completo: se lanza la original.
@@ -243,7 +243,7 @@ class BackendRay:
         for actor in self._actores.values():
             try:
                 await self._esperar(actor.destruir.remote())
-            except (ServidorDesconocido, TimeoutError):
+            except (ServidorNoDisponible, TimeoutError):
                 pass
             ray.kill(actor)
         self._actores.clear()

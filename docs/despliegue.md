@@ -48,7 +48,7 @@ sudo firewall-cmd --zone=trusted --add-source=192.168.1.0/24     # Fedora con fi
 
 Si el *firewall* tiene que quedar cerrado, `ray start` acepta puertos fijos para cada componente (`--node-manager-port`, `--object-manager-port`, `--min-worker-port`/`--max-worker-port`, `--runtime-env-agent-port`, `--dashboard-agent-grpc-port`, `--dashboard-agent-listen-port`, `--metrics-export-port`), y basta con abrir esos. **Esta variante no la probamos.**
 
-> **Seguridad.** Hasta la Etapa J **no hay inicio de sesión**: cualquiera que alcance la web de un dispositivo puede actuar como cualquier usuario de ese servidor, y cualquiera que alcance el puerto 6379 puede unirse al clúster y ejecutar código en él. Usarlo solo en una red propia (la red no es segura: falacia 4, Conf. 1).
+> **Seguridad.** La web de cada dispositivo exige iniciar sesión (D29), pero funciona sobre HTTP sin cifrar: quien pueda observar el tráfico de la red puede ver las contraseñas. Además, el inicio de sesión no protege el clúster: cualquiera que alcance el puerto 6379 puede unirse a él y ejecutar código. Por eso hay que usarlo solo en una red propia (la red no es segura: falacia 4, Conf. 1).
 
 ---
 
@@ -101,7 +101,7 @@ uv run ray status
 
 Tienen que figurar **3 nodos activos** y, en los recursos, `0.0/10.0 bluejay_alpha`, `0.0/10.0 bluejay_beta` y `0.0/10.0 bluejay_gamma`.
 
-El *dashboard* de Ray (que muestra en qué nodo vive cada actor) necesita `ray[default]`, que hoy **no** está entre las dependencias. Para saber dónde quedó cada servidor alcanza con `ray status` y con lo que imprime `bluejay.nodo` (sección 4).
+El *dashboard* de Ray (que muestra en qué nodo vive cada actor) necesita `ray[default]`, que hoy **no** está entre las dependencias. Para saber dónde quedó cada servidor basta con `ray status` y con lo que imprime `bluejay.nodo` (sección 4).
 
 ---
 
@@ -151,7 +151,7 @@ La IP entre paréntesis es la del **nodo donde vive el servidor**: tiene que ser
 Con los tres nodos arrancados con `--semilla`:
 
 1. En un celular conectado a la misma red, abrir `http://<ip-3>:8000/`: aparece la pantalla de entrada de `gamma.local`. Entrar como `caro` con la contraseña `bluejay`.
-2. En la web de **alpha**, entrar como `ana` (`bluejay`). En **Buscar**, escribir `@beto@beta.local` y apretar "Seguir". Queda **pendiente**, porque la cuenta de Beto es protegida.
+2. En la web de **alpha**, entrar como `ana` (`bluejay`). En **Buscar**, escribir `@beto@beta.local` y pulsar "Seguir". Queda **pendiente**, porque la cuenta de Beto es protegida.
 3. En la web de **beta**, entrar como `beto` (`bluejay`) y, en **Solicitudes**, aceptar a Ana.
 4. Beto publica algo nuevo. A los pocos segundos aparece en el inicio de Ana, en alpha. Las publicaciones anteriores al seguimiento no se reenvían, igual que en Mastodon.
 5. Ana republica esa publicación. Caro (en el celular) busca `@ana@alpha.local`, la sigue y ve las próximas republicaciones de Ana.
@@ -197,7 +197,7 @@ Los dos crean servidores **aparte** (`alpha.demo`, `alpha.medicion`, ...) que pi
 | Síntoma | Causa probable | Solución |
 |---|---|---|
 | `No hay un clúster de Ray en 'auto'` al arrancar `bluejay.nodo` | Este dispositivo no se unió al clúster | `uv run ray start ...` (sección 3) antes de `bluejay.nodo` |
-| `No arrancaron en 30 s: beta.local. ¿algún nodo del clúster ofrece su recurso?` | Ningún nodo ofrece `bluejay_beta`: falta `--resources` o tiene un error de tipeo | `uv run ray status`; volver a unir el dispositivo con `ray stop` y `ray start ... --resources='{"bluejay_beta": 10}'` |
+| `No arrancaron en 30 s: beta.local. ¿algún nodo del clúster ofrece su recurso?` | Ningún nodo ofrece `bluejay_beta`: falta `--resources` o tiene un error de escritura | `uv run ray status`; volver a unir el dispositivo con `ray stop` y `ray start ... --resources='{"bluejay_beta": 10}'` |
 | `Aviso: este dispositivo no ofrece 'bluejay_beta'; el servidor beta.local vivirá en <ip>` | Se ejecutó `bluejay.nodo` con el dominio de **otro** dispositivo | Usar el dominio que corresponde a este dispositivo |
 | `The cluster was started with: Ray ... Python ...` al unirse | Versiones distintas de Python o de Ray entre dispositivos | Mismo *commit* y `uv sync` en todos; comprobar `uv run python -V` |
 | Un trabajador no logra unirse, o se une y a los segundos aparece como muerto | *Firewall*, aislamiento de clientes en el wifi, o una IP equivocada (VPN, Docker) | Abrir el tráfico entre los dispositivos (sección 1); pasar `--node-ip-address` con la IP de la red de la demo; usar un *hotspot* propio |
@@ -205,5 +205,5 @@ Los dos crean servidores **aparte** (`alpha.demo`, `alpha.medicion`, ...) que pi
 | `bluejay.nodo --semilla` termina con `No hay datos de ejemplo para 'delta.local'` | Solo hay datos de ejemplo para `alpha.local`, `beta.local` y `gamma.local` | Arrancar sin `--semilla` y crear los usuarios desde la web con "Nuevo usuario" |
 | Un usuario remoto aparece sin nombre, solo con su *handle* | Su servidor no respondió a tiempo cuando se pidió el perfil (2 s, D17) | Se resuelve solo en la próxima actualización de la página |
 | La web pide entrar todo el tiempo, o "Usuario o contraseña incorrectos" con un usuario de ejemplo | Las sesiones viven en la memoria de la web: se pierden al reiniciar `bluejay.nodo`. Los usuarios creados antes de la Entrega 2 no tienen contraseña | Volver a entrar. Los de `--semilla` usan `bluejay`; un servidor viejo sin contraseñas se puede empezar de cero (sección 6) |
-| En Configuración, un par figura "caído" aunque su dispositivo anda | El detector no recibe respuesta a tiempo: red lenta o partición (D22) | Comprobar la red; si la web de ese dispositivo tampoco responde, es una partición (`fallos.md`, 12) |
+| En Configuración, un par figura "caído" aunque su dispositivo funciona | El detector no recibe respuesta a tiempo: red lenta o partición (D22) | Comprobar la red; si la web de ese dispositivo tampoco responde, es una partición (`fallos.md`, 12) |
 | `ActividadInvalida: Firma inválida` en las *dead letters* | Un servidor rotó su clave y la entrega salió con la vieja, o alguien intentó suplantarlo (D24) | Si fue una rotación, la reconciliación la reenvía con la firma nueva |
