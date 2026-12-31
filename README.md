@@ -33,13 +33,13 @@ La documentación está en [docs/](docs/):
 | Documento | Contenido |
 |---|---|
 | [compromisos.md](docs/compromisos.md) | **Análisis central:** disponibilidad, retardo y consistencia, con números |
-| [decisiones.md](docs/decisiones.md) | Decisiones de diseño D1–D31, en formato ADR |
+| [decisiones.md](docs/decisiones.md) | Decisiones de diseño D1–D32, en formato ADR |
 | [arquitectura.md](docs/arquitectura.md) | Componentes, despliegue, flujos, contrato entre servidores y modelo de datos |
 | [visibilidad.md](docs/visibilidad.md) | Qué ve cada usuario, en qué orden y con qué garantías |
 | [fallos.md](docs/fallos.md) | Desconexiones, *crashes*, particiones, eliminaciones y casos límite, con su prueba |
 | [mediciones.md](docs/mediciones.md) | Retardo, convergencia y costos medidos en un nodo |
 | [comparacion.md](docs/comparacion.md) | Comparación con Twitter/X, ActivityPub y Mastodon |
-| [despliegue.md](docs/despliegue.md) | Cómo armar el clúster en varios dispositivos |
+| [despliegue.md](docs/despliegue.md) | Cómo abrir la aplicación: en una terminal, en una terminal por servidor o en varias máquinas |
 | [api.md](docs/api.md) | Contrato de la API web |
 
 ## Desarrollo
@@ -102,7 +102,7 @@ Con `bluejay.web` la web está en **modo abierto** (`docs/api.md`, "Conceptos"):
 Un recorrido para ver la federación funcionando de verdad, con los datos de ejemplo:
 
 1. Arrancar `uv run python -m bluejay.web` (o con `BLUEJAY_BACKEND=ray`) y abrir `http://127.0.0.1:8000/`.
-2. Elegir `alpha.local` / `ana`: en su inicio aparece la publicación pública de Beto (porque Ana lo sigue) y su propia republicación de esa misma publicación.
+2. Elegir `alpha.local` / `ana`: en su inicio aparece la publicación pública de Beto (porque Ana lo sigue) y, aparte, su propia republicación, con la etiqueta "Ana republicó".
 3. Cambiar a `beta.local` / `beto`: sus dos publicaciones, una con el candado de "solo seguidores" (y el botón de republicar deshabilitado en esa).
 4. En **Buscar**, escribir `@caro@gamma.local` y pulsar "Seguir" (como Beto). Como Caro no es una cuenta protegida, queda aceptado de inmediato.
 5. Cambiar a `gamma.local` / `caro`: en su inicio aparece la republicación de Ana, con el banner "Ana republicó".

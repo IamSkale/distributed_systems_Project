@@ -15,10 +15,11 @@ from bluejay.dominio.modelos import (
     Seguimiento,
     Tombstone,
     Usuario,
+    uri_actividad,
 )
 from bluejay.dominio.servidor import LIMITE_CARACTERES, ServidorBlueJay
 
-VERSION = 2
+VERSION = 3
 
 _CAMPOS_FECHA = frozenset({"creado", "obtenido", "publicada", "recibida", "eliminada", "editada"})
 
@@ -79,7 +80,9 @@ def volcar(servidor: ServidorBlueJay) -> dict[str, Any]:
             uri: [_a_dict(r) for r in esperando] for uri, esperando in servidor._pendientes.items()
         },
         "enviada_a": {uri: sorted(d) for uri, d in servidor._enviada_a.items()},
-        "likes": {uri: sorted(quienes) for uri, quienes in servidor._likes.items()},
+        "likes": {uri: dict(quienes) for uri, quienes in servidor._likes.items()},
+        "likes_version": dict(servidor._likes_version),
+        "likes_ajenos": {uri: list(c) for uri, c in servidor._likes_ajenos.items()},
     }
 
 
@@ -94,7 +97,24 @@ def _migrar_1_a_2(datos: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_MIGRACIONES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrar_1_a_2}
+def _migrar_2_a_3(datos: dict[str, Any]) -> dict[str, Any]:
+    """Los "me gusta" pasan a guardar la actividad de cada uno."""
+    return {
+        **datos,
+        "version": 3,
+        "likes": {
+            uri: {actor: uri_actividad(datos["dominio"]) for actor in quienes}
+            for uri, quienes in datos["likes"].items()
+        },
+        "likes_version": {},
+        "likes_ajenos": {},
+    }
+
+
+_MIGRACIONES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    1: _migrar_1_a_2,
+    2: _migrar_2_a_3,
+}
 
 
 def cargar(
@@ -153,5 +173,7 @@ def cargar(
         for uri, esperando in datos["pendientes"].items()
     }
     servidor._enviada_a = {uri: set(d) for uri, d in datos["enviada_a"].items()}
-    servidor._likes = {uri: set(quienes) for uri, quienes in datos["likes"].items()}
+    servidor._likes = {uri: dict(quienes) for uri, quienes in datos["likes"].items()}
+    servidor._likes_version = dict(datos["likes_version"])
+    servidor._likes_ajenos = {uri: (n, v) for uri, (n, v) in datos["likes_ajenos"].items()}
     return servidor

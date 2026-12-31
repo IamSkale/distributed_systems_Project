@@ -86,11 +86,12 @@ La federada no es "toda la red": es lo que llegó a este servidor porque alguno 
 
 | Situación | Comportamiento |
 |---|---|
-| **Empiezo a seguir a alguien** | Solo recibo sus publicaciones **nuevas**, desde que el seguimiento queda aceptado. No se trae el historial anterior. |
+| **Empiezo a seguir a alguien** | Solo recibo sus publicaciones **nuevas**, desde que el seguimiento queda aceptado. No se trae el historial anterior; la interfaz lo avisa al seguir. |
 | **Mi solicitud a una cuenta protegida está pendiente** | No recibo nada. Si después me acepta, solo recibo lo nuevo. |
 | **Me rechazan la solicitud** | El seguimiento se borra. Puedo volver a pedirlo. |
 | **Dejo de seguir** | Se quitan de mi inicio sus publicaciones y republicaciones. Lo que llegue después (entregas en vuelo) se descarta (D11). |
-| **Dos personas que sigo republican lo mismo** | Aparece **una vez**, con la etiqueta de quien republicó primero (D10). |
+| **Dos personas que sigo republican lo mismo** | Salen **las dos** republicaciones, cada una con la etiqueta de quien la hizo y en su hora (D10). |
+| **Alguien que sigo republica algo que ya vi** | Salen las dos: la original en su lugar y la republicación arriba, con la etiqueta "X republicó". Si la deshace, desaparece solo esa republicación (D10). |
 | **Republico algo dos veces** | La segunda vez no tiene efecto (idempotente). |
 | **Intento republicar algo "solo seguidores"** | Se rechaza, incluso si soy el autor. |
 | **El autor elimina una publicación** | Desaparece del perfil y de todas las líneas de inicio, en su servidor y en los que la recibieron o pidieron. También desaparecen sus republicaciones (D13). En los otros servidores desaparece cuando llega el `Delete`, no al instante. |

@@ -1,4 +1,4 @@
-import { api } from "./api.js?v=5";
+import { api } from "./api.js?v=6";
 
 const $ = (selector) =>
   document.querySelector(selector);
@@ -24,13 +24,17 @@ let activeSection = "inicio";
 let intervaloActualizacion = null;
 let ultimoDibujo = 0;
 let ultimoMostrado = 0;
+let ultimoHTML = null;
+let actualizando = false;
 let explorarCual = "local";
 let perfilAbierto = null;
+// Lista de personas abierta: de quién es y si son "seguidores" o "siguiendo".
+let conexiones = null;
 // Página siguiente de la lista en pantalla.
 let paginacion = null;
 
 // Pantallas que se actualizan solas.
-const SECCIONES_ACTUALIZABLES = ["inicio", "explorar", "profile", "persona", "requests", "settings"];
+const SECCIONES_ACTUALIZABLES = ["inicio", "explorar", "profile", "persona", "conexiones", "requests", "settings"];
 
 const VISIBILIDADES = {
   public: null,
@@ -107,6 +111,15 @@ function empezarDibujo() {
     ultimoMostrado = turno;
     return true;
   };
+}
+
+// Dibuja la pantalla. Al actualizar, no toca nada si no hubo cambios.
+function pintar(html) {
+  if (html === ultimoHTML) return false;
+  view.classList.toggle("sin-animar", actualizando);
+  view.innerHTML = html;
+  ultimoHTML = html;
+  return true;
 }
 
 function setHeader(title, subtitle) {
@@ -219,9 +232,10 @@ async function cambiarDominio() {
   const usuarios = await cargarUsuarios(dominio);
 
   if (!usuarios.length) {
-    notify(`${dominio} todavía no tiene usuarios.`);
+    notify(`${dominio} todavía no tiene usuarios. Crea el primero.`);
     sesion = { dominio, username: null };
     guardarSesion();
+    await navigate("nuevo-usuario");
     return;
   }
 
@@ -243,25 +257,81 @@ async function cambiarUsuario() {
   await navigate(activeSection);
 }
 
-async function crearUsuarioNuevo() {
-  const username = prompt("Nombre de usuario (sin @ ni dominio):");
-  if (!username) return;
+// Modo abierto: formulario para crear un usuario en el servidor elegido.
+function renderNuevoUsuario() {
+  composer.hidden = true;
+  paginacion = null;
 
-  const nombre = prompt("¿Cómo se llama?", username) ?? username;
-  const protegida = confirm("¿La cuenta es protegida (aprueba a sus seguidores a mano)?");
+  const { dominio } = sesion;
+  setHeader("Nuevo usuario", `Crea una cuenta en ${dominio}`);
 
-  try {
-    await api.crearUsuario(sesion.dominio, { username, nombre, protegida });
-    notify(`Usuario ${username} creado en ${sesion.dominio}.`, "success");
+  view.innerHTML = `
+    <section class="card search-card login-card">
+      <form id="nuevo-usuario-form" autocomplete="off">
+        <div>
+          <label for="nuevo-username">Usuario</label>
+          <input id="nuevo-username" placeholder="Ej. maria" required>
+        </div>
 
-    await cargarUsuarios(sesion.dominio);
-    selectUsuario.value = username;
-    await cambiarUsuario();
-    if (!intervaloActualizacion) iniciarActualizacionPeriodica();
+        <div>
+          <label for="nuevo-nombre">Nombre visible</label>
+          <input id="nuevo-nombre" placeholder="Ej. María Pérez" required>
+        </div>
 
-  } catch (error) {
-    notify(error.message);
-  }
+        <label class="checkbox">
+          <input id="nuevo-protegida" type="checkbox">
+          Cuenta protegida (apruebo a mis seguidores)
+        </label>
+
+        <p class="muted">
+          Su identidad será <strong id="nuevo-handle"></strong>.
+          Para crearlo en otro servidor, cámbialo en el selector del menú.
+        </p>
+
+        <div class="form-actions">
+          <button class="primary-btn" type="submit">Crear usuario</button>
+          ${hayUsuario() ? '<button class="action-btn" type="button" id="nuevo-cancelar">Cancelar</button>' : ""}
+        </div>
+      </form>
+    </section>
+  `;
+
+  const campo = $("#nuevo-username");
+  const leerUsername = () => campo.value.trim().toLowerCase();
+  const mostrarHandle = () => {
+    $("#nuevo-handle").textContent = handleDe(dominio, leerUsername() || "usuario");
+  };
+  campo.addEventListener("input", mostrarHandle);
+  mostrarHandle();
+  campo.focus();
+
+  $("#nuevo-cancelar")?.addEventListener("click", () => navigate("inicio"));
+
+  $("#nuevo-usuario-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const boton = event.submitter ?? $("#nuevo-usuario-form .primary-btn");
+    const username = leerUsername();
+    boton.disabled = true;
+
+    try {
+      await api.crearUsuario(dominio, {
+        username,
+        nombre: $("#nuevo-nombre").value.trim(),
+        protegida: $("#nuevo-protegida").checked,
+      });
+      notify(`Usuario ${handleDe(dominio, username)} creado.`, "success");
+
+      await cargarUsuarios(dominio);
+      selectUsuario.value = username;
+      activeSection = "inicio";
+      await cambiarUsuario();
+      if (!intervaloActualizacion) iniciarActualizacionPeriodica();
+
+    } catch (error) {
+      boton.disabled = false;
+      notify(error.message);
+    }
+  });
 }
 
 // Modo con sesión: pantalla de entrada o de registro.
@@ -361,7 +431,7 @@ function elementoATarjeta(elemento) {
   const esPropia = elemento.autor.handle === miHandle();
 
   const republico = elemento.republicacion;
-  const republicoYo = republico && republico.actor.handle === miHandle();
+  const republicoYo = elemento.republicada_por_mi;
 
   return `
     <article
@@ -478,6 +548,7 @@ async function cargarMas() {
   $("#lista-paginada").insertAdjacentHTML("beforeend", elementos.map(elementoATarjeta).join(""));
   actual.cursor = elementos.at(-1)?.cursor ?? actual.cursor;
   actual.extra += 1;
+  ultimoHTML = null;
   $("#cargar-mas").innerHTML = botonCargarMas(elementos.length >= TAMANO_PAGINA);
 }
 
@@ -495,11 +566,11 @@ async function renderFeed() {
   const elementos = await cargar();
   if (!vigente()) return;
 
-  view.innerHTML = listaPaginada(
+  pintar(listaPaginada(
     elementos,
-    "Todavía no hay publicaciones. ¡Sé el primero en compartir algo!",
+    "Todavía no hay publicaciones. Aquí verás lo que publiques y lo que publiquen quienes sigas desde que los sigues, no lo anterior.",
     cargar
-  );
+  ));
 }
 
 // Líneas local y federada.
@@ -520,7 +591,7 @@ async function renderExplorar() {
   const elementos = await cargar();
   if (!vigente()) return;
 
-  view.innerHTML = `
+  pintar(`
     <div class="tabs">
       <button class="tab-btn ${cual === "local" ? "active" : ""}" data-explorar="local">
         <i class="fas fa-server"></i> Local
@@ -536,7 +607,7 @@ async function renderExplorar() {
         : "Este servidor todavía no conoce publicaciones públicas.",
       cargar
     )}
-  `;
+  `);
 }
 
 async function renderProfile() {
@@ -554,7 +625,7 @@ async function renderProfile() {
 
   perfilPropio = perfil;
 
-  view.innerHTML = `
+  const cambio = pintar(`
     <section class="card profile-card">
       <div class="profile-avatar">
         ${inicialDe(perfil.nombre || sesion.username)}
@@ -565,8 +636,8 @@ async function renderProfile() {
 
       <p class="muted">
         ${perfil.protegida ? "Cuenta protegida" : "Cuenta pública"}
-        · ${perfil.seguidores ?? 0} seguidores · ${perfil.siguiendo ?? 0} siguiendo
       </p>
+      ${contadoresDePerfil(perfil)}
 
       <button class="action-btn" id="editar-perfil-btn">
         <i class="fas fa-user-edit"></i> Editar perfil
@@ -576,9 +647,73 @@ async function renderProfile() {
     <h2 class="section-heading">Mis publicaciones</h2>
 
     ${listaPaginada(elementos, "Aún no has publicado nada.", cargar)}
-  `;
+  `);
 
-  $("#editar-perfil-btn").addEventListener("click", () => editarPerfil(perfil));
+  if (cambio) $("#editar-perfil-btn").addEventListener("click", () => editarPerfil(perfil));
+}
+
+// Contadores que abren la lista. Los de usuarios remotos no se conocen.
+function contadoresDePerfil(perfil) {
+  if (perfil.seguidores == null || perfil.siguiendo == null) return "";
+  const contador = (cual, cantidad, texto) => `
+    <button class="count-btn" data-conexiones="${cual}" data-de="${escapeHTML(perfil.handle)}">
+      <strong>${cantidad}</strong> ${texto}
+    </button>`;
+
+  return `
+    <div class="profile-counts">
+      ${contador("seguidores", perfil.seguidores, perfil.seguidores === 1 ? "seguidor" : "seguidores")}
+      ${contador("siguiendo", perfil.siguiendo, "siguiendo")}
+    </div>
+  `;
+}
+
+async function renderConexiones() {
+  const vigente = empezarDibujo();
+  composer.hidden = true;
+  paginacion = null;
+
+  const { cual, handle } = conexiones;
+  const username = handle.split("@")[1];
+  const sonSeguidores = cual === "seguidores";
+  const esMio = handle === miHandle();
+
+  const personas = await (sonSeguidores
+    ? api.seguidores(sesion.dominio, username)
+    : api.siguiendo(sesion.dominio, username));
+  if (!vigente()) return;
+
+  setHeader(sonSeguidores ? "Seguidores" : "Siguiendo", handle);
+
+  const vacio = sonSeguidores
+    ? (esMio ? "Todavía no te sigue nadie." : "Todavía no tiene seguidores.")
+    : (esMio ? "Todavía no sigues a nadie." : "Todavía no sigue a nadie.");
+
+  pintar(`
+    <div class="tabs">
+      <button class="tab-btn" data-abrir-perfil="${escapeHTML(handle)}">
+        <i class="fas fa-arrow-left"></i> Perfil
+      </button>
+      <button class="tab-btn ${sonSeguidores ? "active" : ""}" data-conexiones="seguidores" data-de="${escapeHTML(handle)}">Seguidores</button>
+      <button class="tab-btn ${sonSeguidores ? "" : "active"}" data-conexiones="siguiendo" data-de="${escapeHTML(handle)}">Siguiendo</button>
+    </div>
+
+    <section class="card">
+      ${
+        personas.length
+          ? `<div class="people-list">${personas.map(actor => `
+              <div class="person-row">
+                <div class="avatar">${inicialDe(actor.nombre || actor.handle.slice(1))}</div>
+                <div class="person-info">
+                  <strong>${escapeHTML(actor.nombre || actor.handle)}</strong>
+                  <span>${escapeHTML(actor.handle)}</span>
+                </div>
+                <button class="action-btn" data-abrir-perfil="${escapeHTML(actor.handle)}">Ver perfil</button>
+              </div>`).join("")}</div>`
+          : `<p class="empty-state">${vacio}</p>`
+      }
+    </section>
+  `);
 }
 
 async function editarPerfil(perfil) {
@@ -630,17 +765,36 @@ async function renderSearch() {
     const handle = $("#search-input").value.trim();
     if (!handle) return;
 
-    const contenedor = $("#search-results");
-    contenedor.innerHTML = '<p class="muted">Buscando…</p>';
-
-    try {
-      const perfil = await api.perfil(sesion.dominio, handle, sesion.username);
-      contenedor.innerHTML = tarjetaDePersona(perfil);
-
-    } catch (error) {
-      contenedor.innerHTML = `<p class="muted">${escapeHTML(error.message)}</p>`;
-    }
+    $("#search-results").innerHTML = '<p class="muted">Buscando…</p>';
+    await mostrarResultado(handle);
   });
+}
+
+async function mostrarResultado(handle) {
+  const contenedor = $("#search-results");
+  try {
+    const perfil = await api.perfil(sesion.dominio, handle, sesion.username);
+    contenedor.innerHTML = tarjetaDePersona(perfil) + avisoDeSeguimiento(perfil);
+  } catch (error) {
+    contenedor.innerHTML = `<p class="muted">${escapeHTML(error.message)}</p>`;
+  }
+}
+
+// Al seguir a alguien no se trae lo que publicó antes.
+function avisoDeSeguimiento(perfil) {
+  if (perfil.relacion === "accepted") {
+    return '<p class="notice notice-info">En tu inicio aparece lo que publique desde que la sigues, no lo anterior.</p>';
+  }
+  if (perfil.relacion === "pending") {
+    return '<p class="notice notice-info">Cuando tu solicitud quede aceptada, en tu inicio aparecerá lo que publique desde ese momento, no lo anterior.</p>';
+  }
+  return "";
+}
+
+// Vuelve a dibujar a la persona tras seguirla o dejar de seguirla.
+async function refrescarPersona(handle) {
+  if (activeSection === "search") await mostrarResultado(handle);
+  else await actualizarPantalla();
 }
 
 function botonesDePersona(perfil) {
@@ -699,15 +853,16 @@ async function renderPersona() {
       ? '<p class="notice">La bloqueaste: no ves lo que publica ni ella lo tuyo.</p>'
       : "";
 
-  view.innerHTML = `
+  pintar(`
     <section class="card">
       <div class="people-list">${tarjetaDePersona(perfil)}</div>
-      ${aviso}
+      ${perfil.bloqueado || perfil.te_bloquea ? "" : contadoresDePerfil(perfil)}
+      ${aviso || avisoDeSeguimiento(perfil)}
       ${perfil.local ? "" : '<p class="muted">Usuario de otro servidor: aquí solo aparece lo que este servidor recibió.</p>'}
     </section>
 
     ${listaPaginada(elementos, "No hay publicaciones visibles.", cargar)}
-  `;
+  `);
 }
 
 async function abrirPerfil(handle) {
@@ -731,7 +886,7 @@ async function renderRequests() {
   const solicitudes = await api.solicitudes(sesion.dominio, sesion.username);
   if (!vigente()) return;
 
-  view.innerHTML = `
+  pintar(`
     <section class="card">
       ${
         solicitudes.length
@@ -762,7 +917,7 @@ async function renderRequests() {
           : '<p class="empty-state">No tienes solicitudes pendientes.</p>'
       }
     </section>
-  `;
+  `);
 }
 
 // --- Configuración: sesión, bloqueos y estado de los servidores ----
@@ -777,7 +932,7 @@ async function renderSettings() {
   const bloqueados = await api.bloqueados(sesion.dominio, sesion.username);
   if (!vigente()) return;
 
-  view.innerHTML = `
+  const cambio = pintar(`
     <section class="card settings-card">
       <h2>Sesión</h2>
       <p>Conectado como <strong>${escapeHTML(miHandle())}</strong> en <strong>${escapeHTML(sesion.dominio)}</strong>.</p>
@@ -808,9 +963,9 @@ async function renderSettings() {
     <section class="card" id="servers-panel">
       <p class="muted">Cargando…</p>
     </section>
-  `;
+  `);
 
-  $("#logout-button").addEventListener("click", () => navigate("logout"));
+  if (cambio) $("#logout-button").addEventListener("click", () => navigate("logout"));
 
   await renderServersPanel();
 }
@@ -851,7 +1006,7 @@ async function renderServersPanel() {
   );
   if (!$("#servers-panel")) return;
 
-  panel.innerHTML = `
+  const html = `
     <div class="server-list">
       ${detalles.map(d => `
         <div class="server-row">
@@ -889,11 +1044,18 @@ async function renderServersPanel() {
       `).join("")}
     </div>
   `;
+  if (html !== panel.dataset.html) {
+    panel.innerHTML = html;
+    panel.dataset.html = html;
+  }
 }
 
 // --- Navegación ------------------------------------------------------------------------
 
-async function navigate(section) {
+async function navigate(section, { actualizar = false } = {}) {
+  actualizando = actualizar;
+  if (!actualizar) ultimoHTML = null;
+
   if (section === "logout") {
     await salir();
     return;
@@ -913,10 +1075,10 @@ async function navigate(section) {
     );
   });
 
-  sidebar.classList.remove("open");
-
-  mobileToggle.querySelector("i").className =
-    "fas fa-bars";
+  if (!actualizar) {
+    sidebar.classList.remove("open");
+    mobileToggle.querySelector("i").className = "fas fa-bars";
+  }
 
   try {
     if (section === "inicio") {
@@ -930,6 +1092,12 @@ async function navigate(section) {
 
     } else if (section === "persona") {
       await renderPersona();
+
+    } else if (section === "conexiones") {
+      await renderConexiones();
+
+    } else if (section === "nuevo-usuario") {
+      renderNuevoUsuario();
 
     } else if (section === "search") {
       await renderSearch();
@@ -955,7 +1123,7 @@ async function navigate(section) {
 // Actualiza la pantalla abierta.
 async function actualizarPantalla() {
   if (SECCIONES_ACTUALIZABLES.includes(activeSection)) {
-    await navigate(activeSection);
+    await navigate(activeSection, { actualizar: true });
   }
 }
 
@@ -1001,7 +1169,7 @@ selectUsuario.addEventListener("change", () => {
 });
 
 nuevoUsuarioBtn.addEventListener("click", () => {
-  crearUsuarioNuevo().catch(error => notify(error.message));
+  navigate("nuevo-usuario");
 });
 
 // Ejecuta una acción y actualiza la pantalla.
@@ -1044,6 +1212,13 @@ document.addEventListener("click", async event => {
     return;
   }
 
+  const lista = event.target.closest("[data-conexiones]");
+  if (lista) {
+    conexiones = { cual: lista.dataset.conexiones, handle: lista.dataset.de };
+    navigate("conexiones");
+    return;
+  }
+
   const perfil = event.target.closest("[data-abrir-perfil]");
   if (perfil) {
     abrirPerfil(perfil.dataset.abrirPerfil);
@@ -1083,12 +1258,12 @@ document.addEventListener("click", async event => {
 
       notify(
         resultado.estado === "accepted"
-          ? "Ahora sigues a esta persona."
+          ? "Ahora sigues a esta persona: verás lo que publique desde ahora."
           : "Solicitud enviada: espera a que la acepten.",
         "success"
       );
 
-      seguir.outerHTML = `<button class="follow-btn following" data-dejar-de-seguir="${escapeHTML(seguir.dataset.seguir)}">${resultado.estado === "accepted" ? "Siguiendo" : "Solicitud enviada"}</button>`;
+      await refrescarPersona(seguir.dataset.seguir);
 
     } catch (error) {
       notify(error.message);
@@ -1105,7 +1280,7 @@ document.addEventListener("click", async event => {
 
       notify("Dejaste de seguir.", "success");
 
-      dejarDeSeguir.outerHTML = `<button class="follow-btn" data-seguir="${escapeHTML(dejarDeSeguir.dataset.dejarDeSeguir)}">Seguir</button>`;
+      await refrescarPersona(dejarDeSeguir.dataset.dejarDeSeguir);
 
     } catch (error) {
       notify(error.message);

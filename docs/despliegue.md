@@ -1,4 +1,87 @@
-# Despliegue en varios dispositivos
+# Cómo abrir Blue Jay
+
+Hay tres formas, de la más simple a la de la entrega:
+
+| Forma | Para qué | Inicio de sesión | Datos al cerrar |
+|---|---|---|---|
+| [**1. Una máquina, una terminal**](#1-una-máquina-una-terminal) | Ver la aplicación rápido, con los tres servidores en una sola web | No: se elige servidor y usuario en el menú | Se pierden |
+| [**2. Una máquina, una terminal por servidor**](#2-una-máquina-una-terminal-por-servidor) | Ensayar la entrega sin otros dispositivos: cada servidor con su web | Sí, con contraseña | Se guardan en `data/` |
+| [**3. Varias máquinas**](#3-varias-máquinas) | **La Entrega 2:** un servidor por dispositivo | Sí, con contraseña | Se guardan en `data/` de cada dispositivo |
+
+Los comandos se ejecutan desde la raíz del proyecto, después de `uv sync`. **Antes de cambiar de una forma a otra, ejecutar `uv run ray stop`**: detiene todo lo de Ray que haya en esa máquina.
+
+---
+
+## 1. Una máquina, una terminal
+
+Los tres servidores son actores de Ray en la misma máquina, y una sola web los muestra a todos.
+
+```bash
+BLUEJAY_BACKEND=ray uv run python -m bluejay.web
+```
+
+Abrir `http://127.0.0.1:8000`. Arranca con datos de ejemplo y con las relaciones ya hechas: Ana sigue a Beto, y Caro a Ana.
+
+- **Cambiar de servidor o de usuario:** con los selectores del menú. Así se ven los dos lados de cada acción desde la misma ventana.
+- **Crear un usuario:** con **Nuevo usuario**. Queda en el servidor elegido.
+- **Probar una desconexión:** en **Configuración**, pulsar **Desconectar** en un servidor, publicar y volver a conectarlo.
+- **Terminar:** Ctrl+C. Se cierran también los servidores y se pierde lo que se haya creado.
+
+El `README.md` tiene un recorrido guiado para esta forma.
+
+---
+
+## 2. Una máquina, una terminal por servidor
+
+Usa el mismo programa que la entrega (`bluejay.nodo`): cada servidor tiene su terminal, su web, su base de datos y su inicio de sesión. La diferencia es que un solo nodo de Ray ofrece los recursos de los tres dominios. No reemplaza al ensayo en varios dispositivos: aquí los servidores comparten la máquina, así que no son dominios de fallo distintos (Conf. 3) ni se prueba la red.
+
+### 2.1. Arrancar
+
+**Terminal 1:** crear el nodo de Ray (una sola vez) y abrir alpha.
+
+```bash
+uv run ray start --head --port=6379 --resources='{"bluejay_alpha": 10, "bluejay_beta": 10, "bluejay_gamma": 10}' --disable-usage-stats
+uv run python -m bluejay.nodo --dominio alpha.local --semilla --port 8001
+```
+
+**Terminal 2:** abrir beta.
+
+```bash
+uv run python -m bluejay.nodo --dominio beta.local --semilla --port 8002
+```
+
+**Terminal 3:** abrir gamma.
+
+```bash
+uv run python -m bluejay.nodo --dominio gamma.local --semilla --port 8003
+```
+
+Abrir cada web con la **dirección de esta tabla**, no con la que imprime el programa. Las *cookies* no distinguen puertos: con la misma dirección, entrar en una web cierra la sesión de las otras.
+
+| Servidor | Web | Usuario | Contraseña |
+|---|---|---|---|
+| `alpha.local` | `http://localhost:8001` | `ana` | `bluejay` |
+| `beta.local` | `http://127.0.0.1:8002` | `beto` | `bluejay` |
+| `gamma.local` | `http://127.0.0.2:8003` | `caro` | `bluejay` |
+
+### 2.2. Qué probar
+
+| Qué ver | Cómo |
+|---|---|
+| **Seguir entre servidores** | Ana busca `@beto@beta.local` y lo sigue. Beto la acepta en **Solicitudes** |
+| **Republicar entre tres servidores** | Caro sigue a `@ana@alpha.local`. Beto publica algo nuevo, Ana lo republica y a Caro le aparece "Ana republicó" |
+| **"Me gusta"** | Los tres le dan "me gusta" a esa publicación: todos ven 3 (D32) |
+| **Servidor desconectado** | En **Configuración** de beta, pulsar **Desconectar**. Ana publica una **Directa** que mencione a `@beto@beta.local`: en alpha suben los pendientes. Al pulsar **Reconectar**, le llega |
+| ***Crash* y recuperación** | `pkill -9 -f '^ray::ServidorActor'` mata los servidores. Vuelven solos en unos segundos, con sus datos y la encarnación aumentada (D21) |
+| **La web no es el servidor** | Cerrar una web con Ctrl+C y abrirla con el mismo comando: el estado sigue ahí. Solo hay que volver a entrar |
+
+### 2.3. Terminar
+
+Cerrar las webs con Ctrl+C y ejecutar `uv run ray stop`. Para empezar de cero, borrar **después** los archivos `<dominio>.db*` de `data/`.
+
+---
+
+## 3. Varias máquinas
 
 Cómo levantar Blue Jay en un **clúster de Ray con un dispositivo por servidor federado** (Entrega 2, Etapa G; decisión D19 en `plan_entrega_2.md`). Al terminar, cada dispositivo aloja un servidor (`alpha.local`, `beta.local`, `gamma.local`) con su propia web, y cualquier navegador de la red, incluido un celular, puede abrir la de cualquiera.
 
@@ -20,9 +103,9 @@ Lo que justifica esta forma de desplegar está en `arquitectura.md` y `decisione
 └────────────────────────┘  └────────────────────────┘  └────────────────────────┘
 ```
 
----
+Pasos: revisar los requisitos (3.1), preparar cada dispositivo (3.2), formar el clúster (3.3), arrancar cada servidor (3.4) y comprobar que todo funciona (3.5).
 
-## 1. Requisitos
+### 3.1. Requisitos
 
 | Requisito | Por qué | Cómo se verifica |
 |---|---|---|
@@ -31,9 +114,10 @@ Lo que justifica esta forma de desplegar está en `arquitectura.md` y `decisione
 | **La misma versión de Ray** | Ray también compara su propia versión. `uv.lock` fija la `2.60.0` | `uv run ray --version` |
 | **El mismo *commit*** en todos | El código de los actores tiene que ser idéntico: todos importan `bluejay` de su propia copia | `git rev-parse --short HEAD` |
 | **La misma red local, sin aislamiento de clientes** | Los nodos se conectan directamente entre sí. Muchas redes de la facultad, de hoteles o de invitados aíslan a los clientes: para la demo conviene un router o un *hotspot* propio | `ping <ip-de-otro-dispositivo>` |
+| **El mismo token de Ray**, si alguno lo tiene | Si la cabeza tiene `~/.ray/auth_token`, Ray activa la autenticación, y los demás necesitan ese mismo token y `RAY_AUTH_MODE=token` (sección 3.2) | `ls ~/.ray/auth_token` |
 | **Sin VPN activa** | Ray elige solo la IP del nodo y puede tomar la de la VPN (o la de una interfaz de Docker). Igual, conviene pasarla siempre con `--node-ip-address` | `ip -4 addr` |
 
-### Puertos
+#### Puertos
 
 - **Nodo cabeza:** el GCS escucha en el **6379** (`--port`), que es la dirección a la que se unen los trabajadores.
 - **Todos los nodos:** Ray abre además varios puertos elegidos al azar entre los nodos: *raylet*, *object manager*, un puerto por proceso trabajador (cada actor es uno), agentes y métricas.
@@ -50,9 +134,7 @@ Si el *firewall* tiene que quedar cerrado, `ray start` acepta puertos fijos para
 
 > **Seguridad.** La web de cada dispositivo exige iniciar sesión (D29), pero funciona sobre HTTP sin cifrar: quien pueda observar el tráfico de la red puede ver las contraseñas. Además, el inicio de sesión no protege el clúster: cualquiera que alcance el puerto 6379 puede unirse a él y ejecutar código. Por eso hay que usarlo solo en una red propia (la red no es segura: falacia 4, Conf. 1).
 
----
-
-## 2. Preparar cada dispositivo
+### 3.2. Preparar cada dispositivo
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh          # si no tiene uv
@@ -63,7 +145,40 @@ uv run python -V && uv run ray --version                  # 3.12.16 y 2.60.0
 hostname -I                                               # anotar la IP en la red de la demo
 ```
 
-Asignar un dominio a cada dispositivo. El **nodo cabeza** va en el dispositivo más estable: si se cae, se cae todo el clúster (sección 6).
+#### Token de Ray
+
+Si `~/.ray/auth_token` existe en el dispositivo 1, Ray activa la autenticación del clúster (`ray start` avisa `Token authentication is enabled for this Ray cluster`). Ray lo crea solo al ejecutar, por ejemplo, la demo. Para que los demás puedan unirse hacen falta **dos cosas en todos los dispositivos**:
+
+1. **El mismo token.** Copiar el del dispositivo 1 a la misma ruta de los demás. Reemplaza el que tuvieran. Por ejemplo, si tienen SSH:
+
+   ```bash
+   ssh <usuario>@<ip-2> 'mkdir -p ~/.ray'
+   scp ~/.ray/auth_token <usuario>@<ip-2>:~/.ray/auth_token
+   ```
+
+2. **El modo activado**, en cada terminal en la que se use Ray y antes de cualquier comando (`ray start`, `ray status`, `bluejay.nodo`):
+
+   ```bash
+   export RAY_AUTH_MODE=token
+   ```
+
+Si el dispositivo 1 no tiene token, crearlo antes con `uv run ray get-auth-token --generate`.
+
+El token es como una contraseña: quien lo tiene puede ejecutar código en el clúster. No subirlo al repositorio ni mandarlo por un canal público.
+
+**Alternativa sin token:** `export RAY_AUTH_MODE=disabled` en todas las terminales de todos los dispositivos. Es más simple, pero cualquiera que alcance el puerto 6379 puede ejecutar código: solo en una red propia.
+
+| Dispositivo que se une | `RAY_AUTH_MODE` sin definir | `token` en todos | `disabled` en todos |
+|---|---|---|---|
+| Con el mismo token | No se une | **Se une** | **Se une** |
+| Con otro token | No se une | No se une | **Se une** |
+| Sin token | No se une | No se une | **Se une** |
+
+> Probado con Ray 2.60 y nodos simulados en una sola máquina, con la cabeza con token. Falta comprobarlo entre dispositivos distintos.
+
+#### Dominios
+
+Asignar un dominio a cada dispositivo. El **nodo cabeza** va en el dispositivo más estable: si se cae, se cae todo el clúster (sección 3.6).
 
 | Dispositivo | Rol en Ray | Dominio | Recurso propio |
 |---|---|---|---|
@@ -73,9 +188,9 @@ Asignar un dominio a cada dispositivo. El **nodo cabeza** va en el dispositivo m
 
 El recurso es `bluejay_` seguido de la primera etiqueta del dominio (`recurso_de` en `bluejay/ray_app/servidor_actor.py`). Los dos actores de un dominio (servidor y entregador) piden una unidad cada uno; se ofrecen 10 para tener margen.
 
----
+### 3.3. Formar el clúster
 
-## 3. Formar el clúster
+Antes de empezar, en **cada terminal** de cada dispositivo, activar el modo de autenticación elegido en la sección 3.2 (`export RAY_AUTH_MODE=token` o `disabled`).
 
 **Dispositivo 1 (cabeza):**
 
@@ -101,11 +216,9 @@ uv run ray status
 
 Tienen que figurar **3 nodos activos** y, en los recursos, `0.0/10.0 bluejay_alpha`, `0.0/10.0 bluejay_beta` y `0.0/10.0 bluejay_gamma`.
 
-El *dashboard* de Ray (que muestra en qué nodo vive cada actor) necesita `ray[default]`, que hoy **no** está entre las dependencias. Para saber dónde quedó cada servidor basta con `ray status` y con lo que imprime `bluejay.nodo` (sección 4).
+El *dashboard* de Ray (que muestra en qué nodo vive cada actor) necesita `ray[default]`, que hoy **no** está entre las dependencias. Para saber dónde quedó cada servidor basta con `ray status` y con lo que imprime `bluejay.nodo` (sección 3.4).
 
----
-
-## 4. Arrancar el servidor y la web de cada dispositivo
+### 3.4. Arrancar el servidor y la web de cada dispositivo
 
 En **cada** dispositivo, con su propio dominio:
 
@@ -144,9 +257,7 @@ La IP entre paréntesis es la del **nodo donde vive el servidor**: tiene que ser
 
 **Cerrar la web (Ctrl+C) no detiene el servidor**: sigue en el clúster recibiendo actividades de los demás, y al volver a ejecutar `bluejay.nodo` se recupera el mismo, con su estado.
 
----
-
-## 5. Prueba de humo entre dispositivos
+### 3.5. Prueba de humo entre dispositivos
 
 Con los tres nodos arrancados con `--semilla`:
 
@@ -160,7 +271,7 @@ Si los cinco pasos funcionan, el clúster, la ubicación de los servidores y la 
 
 En **Configuración** de cada web se ve el estado de los demás servidores según el detector de fallos (vivo, sospechoso o caído), su encarnación y si quedó algo por reconciliar (D22, D23).
 
-### Respaldo por terminal y mediciones
+#### Respaldo por terminal y mediciones
 
 Desde cualquier dispositivo ya unido al clúster:
 
@@ -172,9 +283,7 @@ uv run python -m bluejay.medir --cluster --manual    # además, el corte real gu
 
 Los dos crean servidores **aparte** (`alpha.demo`, `alpha.medicion`, ...) que piden el mismo recurso que los de la demo, así que cada uno vive en el dispositivo de su nombre sin tocar los datos de la web. Guardan su base en `~/.local/share/bluejay-demo/` o `~/.local/share/bluejay-medicion/` de cada dispositivo, que se puede borrar al terminar. Los tiempos se toman con el reloj de un solo proceso (D31). Con `--manual`, el script pide apagar o desconectar el dispositivo del último nodo y volver a unirlo, y mide cuánto tarda su servidor en responder y en recibir lo que se publicó mientras tanto.
 
----
-
-## 6. Detener, reiniciar y qué pasa si algo se cae
+### 3.6. Detener, reiniciar y qué pasa si algo se cae
 
 | Acción | Comando | Efecto |
 |---|---|---|
@@ -192,18 +301,21 @@ Los dos crean servidores **aparte** (`alpha.demo`, `alpha.medicion`, ...) que pi
 
 ---
 
-## 7. Problemas frecuentes
+## 4. Problemas frecuentes
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
-| `No hay un clúster de Ray en 'auto'` al arrancar `bluejay.nodo` | Este dispositivo no se unió al clúster | `uv run ray start ...` (sección 3) antes de `bluejay.nodo` |
+| `No hay un clúster de Ray en 'auto'` al arrancar `bluejay.nodo` | Este dispositivo no se unió al clúster | `uv run ray start ...` (sección 3.3) antes de `bluejay.nodo` |
 | `No arrancaron en 30 s: beta.local. ¿algún nodo del clúster ofrece su recurso?` | Ningún nodo ofrece `bluejay_beta`: falta `--resources` o tiene un error de escritura | `uv run ray status`; volver a unir el dispositivo con `ray stop` y `ray start ... --resources='{"bluejay_beta": 10}'` |
 | `Aviso: este dispositivo no ofrece 'bluejay_beta'; el servidor beta.local vivirá en <ip>` | Se ejecutó `bluejay.nodo` con el dominio de **otro** dispositivo | Usar el dominio que corresponde a este dispositivo |
 | `The cluster was started with: Ray ... Python ...` al unirse | Versiones distintas de Python o de Ray entre dispositivos | Mismo *commit* y `uv sync` en todos; comprobar `uv run python -V` |
-| Un trabajador no logra unirse, o se une y a los segundos aparece como muerto | *Firewall*, aislamiento de clientes en el wifi, o una IP equivocada (VPN, Docker) | Abrir el tráfico entre los dispositivos (sección 1); pasar `--node-ip-address` con la IP de la red de la demo; usar un *hotspot* propio |
+| `The name alpha.local (namespace=bluejay) is already taken` al abrir todo en una terminal (sección 1) | Quedó en marcha un clúster de la sección 2 o 3 con esos servidores | `uv run ray stop` y volver a abrir |
+| Al entrar en una web se cierra la sesión de la otra | Las dos están abiertas con la misma dirección, y las *cookies* no distinguen puertos | Usar una dirección distinta para cada una (sección 2) |
+| `InvalidAuthToken: Authentication token is missing or incorrect` al unirse o en `ray status` | Falta `RAY_AUTH_MODE=token` en esa terminal, o el token no es el mismo | `export RAY_AUTH_MODE=token` y el mismo `~/.ray/auth_token` en todos (sección 3.2) |
+| Un trabajador no logra unirse, o se une y a los segundos aparece como muerto | *Firewall*, aislamiento de clientes en el wifi, o una IP equivocada (VPN, Docker) | Abrir el tráfico entre los dispositivos (sección 3.1); pasar `--node-ip-address` con la IP de la red de la demo; usar un *hotspot* propio |
 | El celular no abre la web | La web escucha solo en `127.0.0.1`, el puerto 8000 está bloqueado, o el celular está en otra red | Arrancar `bluejay.nodo` sin `--host` (o con `--host 0.0.0.0`); abrir el 8000; usar la URL que imprime `bluejay.nodo` |
-| `bluejay.nodo --semilla` termina con `No hay datos de ejemplo para 'delta.local'` | Solo hay datos de ejemplo para `alpha.local`, `beta.local` y `gamma.local` | Arrancar sin `--semilla` y crear los usuarios desde la web con "Nuevo usuario" |
+| `bluejay.nodo --semilla` termina con `No hay datos de ejemplo para 'delta.local'` | Solo hay datos de ejemplo para `alpha.local`, `beta.local` y `gamma.local` | Arrancar sin `--semilla` y crear los usuarios desde la web con "Crear cuenta" |
 | Un usuario remoto aparece sin nombre, solo con su *handle* | Su servidor no respondió a tiempo cuando se pidió el perfil (2 s, D17) | Se resuelve solo en la próxima actualización de la página |
-| La web pide entrar todo el tiempo, o "Usuario o contraseña incorrectos" con un usuario de ejemplo | Las sesiones viven en la memoria de la web: se pierden al reiniciar `bluejay.nodo`. Los usuarios creados antes de la Entrega 2 no tienen contraseña | Volver a entrar. Los de `--semilla` usan `bluejay`; un servidor viejo sin contraseñas se puede empezar de cero (sección 6) |
+| La web pide entrar todo el tiempo, o "Usuario o contraseña incorrectos" con un usuario de ejemplo | Las sesiones viven en la memoria de la web: se pierden al reiniciar `bluejay.nodo`. Los usuarios creados antes de la Entrega 2 no tienen contraseña | Volver a entrar. Los de `--semilla` usan `bluejay`; un servidor viejo sin contraseñas se puede empezar de cero (sección 3.6) |
 | En Configuración, un par figura "caído" aunque su dispositivo funciona | El detector no recibe respuesta a tiempo: red lenta o partición (D22) | Comprobar la red; si la web de ese dispositivo tampoco responde, es una partición (`fallos.md`, 12) |
 | `ActividadInvalida: Firma inválida` en las *dead letters* | Un servidor rotó su clave y la entrega salió con la vieja, o alguien intentó suplantarlo (D24) | Si fue una rotación, la reconciliación la reenvía con la firma nueva |

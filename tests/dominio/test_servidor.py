@@ -218,7 +218,7 @@ def test_deshacer_republicacion(alpha):
     assert alpha.deshacer_republicacion("ana", publicacion.uri).entregas == []
 
 
-def test_dos_republicaciones_de_lo_mismo_aparecen_una_vez(alpha):
+def test_dos_republicaciones_de_lo_mismo_aparecen_las_dos(alpha):
     alpha.registrar_usuario("fede", "Fede")
     alpha.seguir("fede", "@ana@alpha.local")
     alpha.seguir("fede", "@dani@alpha.local")
@@ -226,7 +226,10 @@ def test_dos_republicaciones_de_lo_mismo_aparecen_una_vez(alpha):
     alpha.republicar("ana", publicacion.uri)
     alpha.republicar("dani", publicacion.uri)
     inicio = alpha.linea_inicio("fede")
-    assert [(e.publicacion.uri, e.mostrada_por) for e in inicio] == [(publicacion.uri, ANA)]
+    assert [(e.publicacion.uri, e.mostrada_por) for e in inicio] == [
+        (publicacion.uri, DANI),
+        (publicacion.uri, ANA),
+    ]
 
 
 # --- Eliminar ---
@@ -260,7 +263,7 @@ def test_eliminar_dos_veces_no_hace_nada(alpha):
 # --- Me gusta ---
 
 
-def test_dar_me_gusta_alterna_y_no_genera_entregas(alpha):
+def test_dar_me_gusta_alterna_y_sin_copias_remotas_no_genera_entregas(alpha):
     publicacion = alpha.publicar("dani", "hola").valor
     resultado = alpha.dar_me_gusta("ana", publicacion.uri)
     assert resultado.entregas == []

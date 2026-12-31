@@ -64,6 +64,7 @@ METODOS = frozenset(
         "estado",
         "dar_me_gusta",
         "likes",
+        "republicadas",
     }
 )
 
@@ -84,6 +85,7 @@ METODOS_LECTURA = frozenset(
         "linea_federada",
         "estado",
         "likes",
+        "republicadas",
     }
 )
 

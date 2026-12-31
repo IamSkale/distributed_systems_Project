@@ -128,7 +128,7 @@ El núcleo **no depende** de ese orden: tolera el desorden con deduplicación, *
 | Dos publicaciones independientes en distinto orden en dos servidores | El orden es de presentación, por hora del origen (D9) | La consistencia causal permite que lo concurrente aparezca distinto (Conf. 6); lo que sí depende (republicación → original) se respeta (D12) |
 | El perfil de un usuario remoto incompleto | Cada servidor muestra lo que recibió (`visibilidad.md`, 4) | Pedir todo el historial al origen en cada lectura acoplaría la lectura a otro servidor |
 | La línea federada distinta en cada servidor | Cada uno conoce una parte de la red (D28) | Es una vista local por definición, como en Mastodon |
-| Un "me gusta" con números distintos según el servidor | Es estado local, no se federa (D18) | Es un indicador, no un dato del que dependa nada |
+| Un "me gusta" con números distintos según el servidor por un rato | El `Like` o el `Update(Likes)` todavía no llegó (D32) | Converge al llegar: el origen lleva el conteo y la versión evita que uno viejo pise a uno nuevo |
 | Algo que se perdió fuera de la ventana de retención | El servidor estuvo fuera más de 7 días o se perdió más de 1000 actividades de un origen (D30) | Se informa como perdido en Configuración; retener sin límite es un anti-patrón (Conf. 3) |
 | Lo que un servidor bloqueado ya tenía | El bloqueo no puede borrar en otro servidor (D26) | Mismo límite que Mastodon; depende de que el otro servidor se comporte bien |
 

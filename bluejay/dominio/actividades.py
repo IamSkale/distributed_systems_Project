@@ -34,12 +34,14 @@ class Tipo(StrEnum):
     ACCEPT = "Accept"
     REJECT = "Reject"
     BLOCK = "Block"
+    LIKE = "Like"
 
 
 NOTE = "Note"
 PERSON = "Person"
 TOMBSTONE = "Tombstone"
-TIPOS_DESHACIBLES = {Tipo.FOLLOW, Tipo.ANNOUNCE, Tipo.BLOCK}
+LIKES = "Likes"
+TIPOS_DESHACIBLES = {Tipo.FOLLOW, Tipo.ANNOUNCE, Tipo.BLOCK, Tipo.LIKE}
 
 
 # --- Fechas ----------------------------------------------------------------------
@@ -144,6 +146,31 @@ def crear_block(actor: str, bloqueado: str) -> Actividad:
     }
 
 
+def crear_like(actor: str, uri_publicacion: str) -> Actividad:
+    """ "Me gusta" a una publicación."""
+    return {
+        "id": uri_actividad(dominio_de(actor)),
+        "type": str(Tipo.LIKE),
+        "actor": actor,
+        "object": uri_publicacion,
+    }
+
+
+def likes(uri_publicacion: str, cantidad: int, version: int) -> dict[str, Any]:
+    """Conteo de "me gusta" de una publicación."""
+    return {"id": uri_publicacion, "type": LIKES, "totalItems": cantidad, "version": version}
+
+
+def crear_update_likes(autor: str, conteo: dict[str, Any]) -> Actividad:
+    """Cambio en el conteo de "me gusta"."""
+    return {
+        "id": uri_actividad(dominio_de(autor)),
+        "type": str(Tipo.UPDATE),
+        "actor": autor,
+        "object": conteo,
+    }
+
+
 def crear_delete(actor: str, uri_publicacion: str) -> Actividad:
     return {
         "id": uri_actividad(dominio_de(actor)),
@@ -195,7 +222,7 @@ def _respuesta_a_follow(tipo: Tipo, follow: Actividad) -> Actividad:
 
 
 def crear_undo(actividad: Actividad) -> Actividad:
-    """Deshace un seguimiento, una republicación o un bloqueo."""
+    """Deshace un seguimiento, una republicación, un bloqueo o un "me gusta"."""
     if actividad["type"] not in TIPOS_DESHACIBLES:
         raise ValueError(f"No se puede deshacer una actividad {actividad['type']!r}")
     actor = actividad["actor"]
@@ -252,6 +279,22 @@ def _exigir_mismo_dominio(uri: str, dominio: str, que: str) -> None:
         raise ActividadInvalida(f"{que} {uri!r} no pertenece a {dominio!r}")
 
 
+def _entero(contenedor: dict[str, Any], campo: str, minimo: int) -> int:
+    valor = contenedor.get(campo)
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < minimo:
+        raise ActividadInvalida(f"El campo {campo!r} no es válido: {valor!r}")
+    return valor
+
+
+def validar_likes(objeto: Any, dominio_origen: str) -> dict[str, Any]:
+    """Valida un conteo de "me gusta" recibido del servidor de origen."""
+    if not isinstance(objeto, dict) or objeto.get("type") != LIKES:
+        raise ActividadInvalida("Se esperaba un objeto de tipo 'Likes'")
+    uri = _uri(objeto, "id")
+    _exigir_mismo_dominio(uri, dominio_origen, "La publicación")
+    return likes(uri, _entero(objeto, "totalItems", 0), _entero(objeto, "version", 0))
+
+
 def validar_note(objeto: Any, dominio_origen: str) -> dict[str, Any]:
     """Valida una publicación recibida de otro servidor."""
     if not isinstance(objeto, dict) or objeto.get("type") != NOTE:
@@ -286,6 +329,11 @@ def validar_note(objeto: Any, dominio_origen: str) -> dict[str, Any]:
     }
     if objeto.get("updated") is not None:
         normalizado["updated"] = _fecha(objeto, "updated")
+    if objeto.get("likes") is not None:
+        conteo = validar_likes(objeto["likes"], dominio_origen)
+        if conteo["id"] != uri:
+            raise ActividadInvalida("El conteo es de otra publicación")
+        normalizado["likes"] = conteo
     return normalizado
 
 
@@ -324,7 +372,7 @@ def _validar_create(actividad: Actividad, base: Actividad) -> Actividad:
 
 
 def _validar_update(actividad: Actividad, base: Actividad) -> Actividad:
-    """Valida la edición de una publicación o de un perfil."""
+    """Valida la edición de una publicación, un perfil o un conteo."""
     objeto = _objeto_dict(actividad)
     origen = dominio_de(base["actor"])
     if objeto.get("type") == PERSON:
@@ -332,6 +380,8 @@ def _validar_update(actividad: Actividad, base: Actividad) -> Actividad:
         if persona_valida["id"] != base["actor"]:
             raise ActividadInvalida("Solo el propio actor puede cambiar su perfil")
         return {**base, "object": persona_valida}
+    if objeto.get("type") == LIKES:
+        return {**base, "object": validar_likes(objeto, origen)}
     nota = validar_note(objeto, origen)
     if nota["attributedTo"] != base["actor"]:
         raise ActividadInvalida("Solo el autor puede editar la publicación")
@@ -362,6 +412,10 @@ def _validar_announce(actividad: Actividad, base: Actividad) -> Actividad:
         "published": _fecha(actividad, "published"),
         "object": _uri(actividad, "object"),
     }
+
+
+def _validar_like(actividad: Actividad, base: Actividad) -> Actividad:
+    return {**base, "object": _uri(actividad, "object")}
 
 
 def _validar_follow(actividad: Actividad, base: Actividad) -> Actividad:
@@ -401,10 +455,10 @@ def _validar_undo(actividad: Actividad, base: Actividad) -> Actividad:
             "actor": _uri_actor(objeto, "actor"),
             "object": _uri_actor(objeto, "object"),
         }
-    elif tipo == Tipo.ANNOUNCE:
+    elif tipo in (Tipo.ANNOUNCE, Tipo.LIKE):
         deshecha = {
             "id": _uri(objeto, "id"),
-            "type": str(Tipo.ANNOUNCE),
+            "type": str(tipo),
             "actor": _uri_actor(objeto, "actor"),
             "object": _uri(objeto, "object"),
         }
@@ -425,6 +479,7 @@ _VALIDADORES = {
     Tipo.ACCEPT: _validar_respuesta,
     Tipo.REJECT: _validar_respuesta,
     Tipo.UNDO: _validar_undo,
+    Tipo.LIKE: _validar_like,
 }
 
 

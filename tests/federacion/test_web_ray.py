@@ -42,7 +42,12 @@ def test_semilla_sobre_ray(api):
     esperar_contenidos(
         api,
         "/api/alpha.local/usuarios/ana/inicio",
-        ["Probando Blue Jay desde alpha", "Esto solo lo ven mis seguidores", "Hola desde beta 👋"],
+        [
+            "Probando Blue Jay desde alpha",
+            "Esto solo lo ven mis seguidores",
+            "Hola desde beta 👋",
+            "Hola desde beta 👋",  # la republicación de Ana
+        ],
     )
     inicio_caro = esperar_contenidos(
         api,

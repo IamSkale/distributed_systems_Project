@@ -56,10 +56,10 @@ Se compara Blue Jay con tres referencias:
 
 **De ActivityPub** toma:
 - el modelo de actores con inbox y las URIs como identificadores;
-- los tipos de actividad (`Create`, `Update`, `Delete`, `Follow`, `Accept`, `Reject`, `Announce`, `Undo`, `Block`) y el `Tombstone`;
+- los tipos de actividad (`Create`, `Update`, `Delete`, `Follow`, `Accept`, `Reject`, `Announce`, `Undo`, `Block`, `Like`) y el `Tombstone`;
 - la deduplicación por `id` (§5.2) y el `Update` como reemplazo completo (§7.3).
 
-Se aparta en el direccionamiento (un campo `visibility` en lugar de `to`/`cc`), en la autenticación (que el estándar no define) y en el `Block`, que sí se entrega (§6.9 lo desaconseja).
+Se aparta en el direccionamiento (un campo `visibility` en lugar de `to`/`cc`), en la autenticación (que el estándar no define) en el `Block`, que sí se entrega (§6.9 lo desaconseja), y en el conteo de "me gusta", que el origen envía con un `Update` de un tipo propio (`Likes`, D32).
 
 **De Mastodon** toma:
 - la entrega asíncrona por una cola aparte;

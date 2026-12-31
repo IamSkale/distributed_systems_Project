@@ -37,18 +37,22 @@ def buscar(elementos, contenido):
 def test_inicio_de_ana_con_la_semilla(api):
     inicio = api.get("/api/alpha.local/usuarios/ana/inicio").json()
     assert [e["contenido"] for e in inicio] == [
+        "Hola desde beta 👋",
         "Probando Blue Jay desde alpha",
         "Esto solo lo ven mis seguidores",
         "Hola desde beta 👋",
     ]
+    assert inicio[-1]["republicacion"] is None and inicio[-1]["republicada_por_mi"]
     hola = buscar(inicio, "Hola desde beta 👋")
     assert hola["autor"] == {
         "uri": "https://beta.local/users/beto",
         "handle": "@beto@beta.local",
         "nombre": "Beto",
     }
-    assert hola["republicacion"] is None
+    assert hola["republicacion"]["actor"]["handle"] == "@ana@alpha.local"
+    assert hola["republicada_por_mi"]
     privada = buscar(inicio, "Esto solo lo ven mis seguidores")
+    assert not privada["republicada_por_mi"]
     assert privada["visibilidad"] == "followers" and not privada["republicable"]
 
 
@@ -98,7 +102,38 @@ def test_republicar_y_deshacer(api):
     assert contenidos(api.get("/api/gamma.local/perfiles/caro@gamma.local/publicaciones")) == []
 
 
-def test_dar_me_gusta_alterna_y_es_por_servidor(api):
+def test_republicar_algo_ya_visto_sube_en_el_inicio_y_marca_el_boton(api):
+    def primero(dominio, usuario):
+        return api.get(f"/api/{dominio}/usuarios/{usuario}/inicio").json()[0]
+
+    api.post("/api/gamma.local/usuarios/caro/seguir", json={"handle": "@dani@alpha.local"})
+    uri = buscar(
+        api.get("/api/gamma.local/usuarios/caro/inicio").json(), "Probando Blue Jay desde alpha"
+    )["uri"]
+    assert primero("gamma.local", "caro")["uri"] != uri
+
+    api.post("/api/alpha.local/usuarios/dani/republicar", json={"uri": uri})
+    visto = primero("gamma.local", "caro")
+    assert visto["uri"] == uri
+    assert visto["republicacion"]["actor"]["handle"] == "@dani@alpha.local"
+    assert not visto["republicada_por_mi"]
+    inicio = api.get("/api/gamma.local/usuarios/caro/inicio").json()
+    assert [e["republicacion"] is None for e in inicio if e["uri"] == uri] == [False, True]
+    assert primero("alpha.local", "dani")["republicada_por_mi"]
+
+    # La marca sigue aunque después republique otra persona.
+    api.post("/api/gamma.local/usuarios/caro/republicar", json={"uri": uri})
+    api.post("/api/alpha.local/usuarios/dani/deshacer-republicacion", json={"uri": uri})
+    api.post("/api/alpha.local/usuarios/dani/republicar", json={"uri": uri})
+    visto = primero("gamma.local", "caro")
+    assert visto["republicacion"]["actor"]["handle"] == "@dani@alpha.local"
+    assert visto["republicada_por_mi"]
+
+    linea = api.get("/api/alpha.local/lineas/local", params={"visto_por": "dani"}).json()
+    assert buscar(linea, "Probando Blue Jay desde alpha")["republicada_por_mi"]
+
+
+def test_dar_me_gusta_alterna_y_se_ve_en_todos_los_servidores(api):
     uri = buscar(api.get("/api/alpha.local/usuarios/ana/inicio").json(), "Hola desde beta 👋")[
         "uri"
     ]
@@ -124,7 +159,7 @@ def test_dar_me_gusta_alterna_y_es_por_servidor(api):
 
     assert buscar(api.get("/api/gamma.local/usuarios/caro/inicio").json(), "Hola desde beta 👋")[
         "likes"
-    ] == {"cantidad": 0, "le_gusta": False}
+    ] == {"cantidad": 1, "le_gusta": False}
 
     r = api.post("/api/alpha.local/usuarios/ana/me-gusta", json={"uri": uri})
     assert r.json() == {"cantidad": 0, "le_gusta": False}

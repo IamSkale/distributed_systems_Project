@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -134,9 +135,11 @@ def json_elemento(
     e: ElementoLinea,
     nombres: dict[str, str | None],
     likes: dict[str, dict[str, Any]] | None = None,
+    republicadas: Collection[str] = (),
 ) -> dict[str, Any]:
     return {
         **json_publicacion(e.publicacion, nombres, likes),
+        "republicada_por_mi": e.publicacion.uri in republicadas,
         "republicacion": None
         if e.republicacion is None
         else json_republicacion(e.republicacion, nombres),
@@ -154,10 +157,10 @@ async def json_linea(
         e.republicacion.actor for e in elementos if e.republicacion
     }
     nombres = await backend.nombres(dominio, sorted(uris))
-    likes = await backend.llamar(
-        dominio, "likes", [e.publicacion.uri for e in elementos], visto_por
-    )
-    return [json_elemento(e, nombres, likes) for e in elementos]
+    publicaciones = [e.publicacion.uri for e in elementos]
+    likes = await backend.llamar(dominio, "likes", publicaciones, visto_por)
+    republicadas = set(await backend.llamar(dominio, "republicadas", publicaciones, visto_por))
+    return [json_elemento(e, nombres, likes, republicadas) for e in elementos]
 
 
 async def json_actores(backend: Backend, dominio: str, uris: list[str]) -> list[dict[str, Any]]:

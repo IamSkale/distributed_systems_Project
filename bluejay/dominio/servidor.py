@@ -82,8 +82,12 @@ class ServidorBlueJay:
         self._pendientes: dict[str, list[Republicacion]] = {}
         self._enviada_a: dict[str, set[str]] = {}
 
-        # "Me gusta"
-        self._likes: dict[str, set[str]] = {}
+        # "Me gusta": quién lo dio y con qué actividad
+        self._likes: dict[str, dict[str, str]] = {}
+        # Cambios del conteo de las publicaciones propias
+        self._likes_version: dict[str, int] = {}
+        # Conteo y versión que informó el servidor de origen
+        self._likes_ajenos: dict[str, tuple[int, int]] = {}
 
     # --- Utilidades -----------------------------------------------------------------
 
@@ -236,7 +240,8 @@ class ServidorBlueJay:
             self._enviada_a.pop(republicacion.uri, None)
         for linea in self._inicio.values():
             linea.quitar_publicacion(uri)
-        self._likes.pop(uri, None)
+        for registro in (self._likes, self._likes_version, self._likes_ajenos):
+            registro.pop(uri, None)
 
     def _republicacion_de(self, actor: str, uri_publicacion: str) -> Republicacion | None:
         for republicacion in self._republicaciones.values():
@@ -392,26 +397,69 @@ class ServidorBlueJay:
         publicacion = self._publicaciones.get(uri)
         if publicacion is None or not self._puede_ver(publicacion, usuario.uri):
             raise NoEncontrado(f"No se conoce la publicación {uri!r}")
-        quienes = self._likes.setdefault(uri, set())
-        if usuario.uri in quienes:
-            quienes.discard(usuario.uri)
-            le_gusta = False
+        quienes = self._likes.setdefault(uri, {})
+        id_like = quienes.pop(usuario.uri, None)
+        like = act.crear_like(usuario.uri, uri)
+        if id_like is None:
+            quienes[usuario.uri] = like["id"]
+            actividad = like
         else:
-            quienes.add(usuario.uri)
-            le_gusta = True
-        return Resultado({"cantidad": len(quienes), "le_gusta": le_gusta})
+            actividad = act.crear_undo({**like, "id": id_like})
+        if self._es_local(uri):
+            entregas = self._avisar_likes(uri)
+        else:
+            entregas = self._entregas([dominio_de(uri)], actividad)
+        return Resultado(
+            {"cantidad": self._cantidad_likes(uri), "le_gusta": id_like is None}, entregas
+        )
+
+    def _cantidad_likes(self, uri: str) -> int:
+        """Los "me gusta" que este servidor registra más los que informó el origen."""
+        ajenos, _ = self._likes_ajenos.get(uri, (0, 0))
+        return len(self._likes.get(uri, ())) + ajenos
+
+    def _conteo_para(self, uri: str, dominio: str) -> dict[str, Any]:
+        """Conteo para otro servidor, sin contar a los usuarios de ese servidor."""
+        cantidad = sum(1 for actor in self._likes.get(uri, ()) if dominio_de(actor) != dominio)
+        return act.likes(uri, cantidad, self._likes_version.get(uri, 0))
+
+    def _avisar_likes(self, uri: str, salvo: str | None = None) -> list[Entrega]:
+        """Informa el nuevo conteo a los servidores que tienen la publicación."""
+        self._likes_version[uri] = self._likes_version.get(uri, 0) + 1
+        autor = self._publicaciones[uri].autor
+        return [
+            Entrega(dominio, act.crear_update_likes(autor, self._conteo_para(uri, dominio)))
+            for dominio in sorted(self._enviada_a.get(uri, ()))
+            if dominio != salvo
+        ]
+
+    def _guardar_conteo(self, conteo: dict[str, Any]) -> None:
+        """Guarda el conteo del origen si es más nuevo que el conocido."""
+        uri = conteo["id"]
+        if uri not in self._publicaciones and uri not in self._pendientes:
+            return
+        actual = self._likes_ajenos.get(uri)
+        if actual is None or conteo["version"] > actual[1]:
+            self._likes_ajenos[uri] = (conteo["totalItems"], conteo["version"])
 
     def likes(self, uris: list[str], visto_por: str | None = None) -> dict[str, dict[str, Any]]:
         """Cantidad de "me gusta" de cada publicación."""
         observador = self._observador(visto_por)
-        resultado: dict[str, dict[str, Any]] = {}
-        for uri in uris:
-            quienes = self._likes.get(uri, set())
-            resultado[uri] = {
-                "cantidad": len(quienes),
-                "le_gusta": observador is not None and observador in quienes,
+        return {
+            uri: {
+                "cantidad": self._cantidad_likes(uri),
+                "le_gusta": observador is not None and observador in self._likes.get(uri, ()),
             }
-        return resultado
+            for uri in uris
+        }
+
+    def republicadas(self, uris: list[str], visto_por: str | None = None) -> list[str]:
+        """De esas publicaciones, las que republicó el observador."""
+        observador = self._observador(visto_por)
+        if observador is None:
+            return []
+        propias = {r.publicacion for r in self._republicaciones.values() if r.actor == observador}
+        return [uri for uri in uris if uri in propias]
 
     # --- API local: seguimiento -------------------------------------------------------
 
@@ -681,6 +729,12 @@ class ServidorBlueJay:
         if objeto["type"] == act.PERSON:
             self.guardar_actor_remoto(objeto, dominio_de(actividad["actor"]))
             return []
+        if objeto["type"] == act.LIKES:
+            publicacion = self._publicaciones.get(objeto["id"])
+            if publicacion is not None and publicacion.autor != actividad["actor"]:
+                raise ActividadInvalida("Solo el autor informa el conteo de su publicación")
+            self._guardar_conteo(objeto)
+            return []
         uri = objeto["id"]
         if uri in self._tombstones:
             return []
@@ -703,6 +757,26 @@ class ServidorBlueJay:
         self._bloqueos.add((actividad["actor"], bloqueado.uri))
         self._cortar_seguimientos(actividad["actor"], bloqueado.uri)
         return []
+
+    def _procesar_like(self, actividad: Actividad) -> list[Entrega]:
+        uri, actor = actividad["object"], actividad["actor"]
+        publicacion = self._publicaciones.get(uri)
+        if not self._es_local(uri) or publicacion is None:
+            return []
+        if not self._puede_ver(publicacion, actor):
+            return []
+        quienes = self._likes.setdefault(uri, {})
+        nuevo = actor not in quienes
+        quienes[actor] = actividad["id"]
+        return self._avisar_likes(uri, salvo=dominio_de(actor)) if nuevo else []
+
+    def _procesar_undo_like(self, like: Actividad) -> list[Entrega]:
+        uri, actor = like["object"], like["actor"]
+        quienes = self._likes.get(uri, {})
+        if not self._es_local(uri) or quienes.get(actor) != like["id"]:
+            return []
+        del quienes[actor]
+        return self._avisar_likes(uri, salvo=dominio_de(actor))
 
     def _procesar_announce(self, actividad: Actividad) -> list[Entrega]:
         republicacion = act.republicacion_desde_announce(actividad)
@@ -735,6 +809,8 @@ class ServidorBlueJay:
     def _procesar_undo(self, actividad: Actividad) -> list[Entrega]:
         deshecha = actividad["object"]
         self._procesadas[deshecha["id"]] = ahora()
+        if deshecha["type"] == Tipo.LIKE:
+            return self._procesar_undo_like(deshecha)
         if deshecha["type"] == Tipo.BLOCK:
             self._bloqueos.discard((deshecha["actor"], deshecha["object"]))
         elif deshecha["type"] == Tipo.FOLLOW:
@@ -806,6 +882,7 @@ class ServidorBlueJay:
         Tipo.FOLLOW: _procesar_follow,
         Tipo.ACCEPT: _procesar_accept,
         Tipo.REJECT: _procesar_reject,
+        Tipo.LIKE: _procesar_like,
     }
 
     # --- Federación: obtener objetos y actores --------------------------
@@ -824,7 +901,7 @@ class ServidorBlueJay:
             return None
         if dominio_solicitante != self.dominio:
             self._enviada_a.setdefault(uri, set()).add(dominio_solicitante)
-        return act.note(publicacion)
+        return {**act.note(publicacion), "likes": self._conteo_para(uri, dominio_solicitante)}
 
     def dependencias_pendientes(self) -> list[str]:
         """Publicaciones originales que faltan obtener."""
@@ -839,11 +916,15 @@ class ServidorBlueJay:
             return
         if uri not in self._pendientes or uri in self._tombstones or uri in self._publicaciones:
             return
+        if objeto.get("likes") is not None:
+            self._guardar_conteo(objeto["likes"])
         self._guardar_recibida(act.publicacion_desde_note(objeto))
 
     def descartar_dependencia(self, uri: str) -> None:
         """Abandona las republicaciones que esperaban un original."""
         self._pendientes.pop(uri, None)
+        if uri not in self._publicaciones:
+            self._likes_ajenos.pop(uri, None)
 
     def servir_actor(self, uri: str) -> dict[str, Any] | None:
         """Datos públicos de un usuario local."""

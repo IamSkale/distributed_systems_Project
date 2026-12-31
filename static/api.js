@@ -172,6 +172,14 @@ export const api = {
     return peticion("POST", `/${dominio}/usuarios/${username}/rechazar`, { handle });
   },
 
+  seguidores(dominio, username) {
+    return peticion("GET", `/${dominio}/usuarios/${username}/seguidores`);
+  },
+
+  siguiendo(dominio, username) {
+    return peticion("GET", `/${dominio}/usuarios/${username}/siguiendo`);
+  },
+
   // --- Bloqueos ----------------------------------------------------------------------
 
   bloquear(dominio, username, handle) {

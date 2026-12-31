@@ -154,13 +154,12 @@ class LineaInicio:
         antes: str | Cursor | None = None,
         mostrar: Callable[[ElementoLinea], bool] | None = None,
     ) -> list[ElementoLinea]:
-        """Elementos visibles de la línea, ordenados."""
+        """Elementos visibles: cada publicación y, aparte, cada una de sus republicaciones."""
         visibles = []
         for uri, motivos in self._entradas.items():
             publicacion = publicaciones.get(uri)
             if publicacion is None:
                 continue
-            elemento = ElementoLinea(publicacion, motivos[0].republicacion)
-            if mostrar is None or mostrar(elemento):
-                visibles.append(elemento)
+            elementos = (ElementoLinea(publicacion, m.republicacion) for m in motivos)
+            visibles += [e for e in elementos if mostrar is None or mostrar(e)]
         return ordenar(visibles, limite, antes)

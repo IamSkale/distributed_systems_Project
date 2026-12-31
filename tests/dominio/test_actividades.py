@@ -178,7 +178,7 @@ def _con(actividad, **cambios):
     "actividad",
     [
         "no soy un diccionario",
-        {"type": "Like", "id": "https://beta.local/activities/1", "actor": BETO},
+        {"type": "Dislike", "id": "https://beta.local/activities/1", "actor": BETO},
         _con(crear_follow(ANA, BETO), id=""),
         _con(crear_follow(ANA, BETO), actor="https://alpha.local/posts/1"),
         _con(crear_follow(ANA, BETO), object=ANA),

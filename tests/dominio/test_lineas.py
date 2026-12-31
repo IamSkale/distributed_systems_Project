@@ -1,7 +1,7 @@
 import pickle
 from datetime import UTC, datetime, timedelta
 
-from bluejay.dominio.lineas import ElementoLinea, LineaInicio, ordenar
+from bluejay.dominio.lineas import ElementoLinea, LineaInicio, cursor_de, ordenar
 from bluejay.dominio.modelos import Publicacion, Republicacion
 
 BETO = "https://beta.local/users/beto"
@@ -68,14 +68,51 @@ def test_limite():
     assert len(linea.elementos(almacen(*publicaciones), limite=2)) == 2
 
 
-def test_misma_publicacion_por_dos_caminos_aparece_una_vez_con_el_primero():
+def test_dos_republicaciones_de_lo_mismo_se_muestran_las_dos():
     original = pub(1)
     linea = LineaInicio()
     linea.agregar_republicacion(rep("r1", original, ANA, 1))
     linea.agregar_republicacion(rep("r2", original, DANI, 2))
     elementos = linea.elementos(almacen(original))
-    assert len(elementos) == 1
-    assert elementos[0].mostrada_por == ANA
+    assert [e.mostrada_por for e in elementos] == [DANI, ANA]
+
+
+def test_republicar_algo_ya_visto_muestra_la_original_y_la_republicacion():
+    vieja, nueva = pub(1, 0), pub(2, 10)
+    linea = LineaInicio()
+    linea.agregar_publicacion(vieja)
+    linea.agregar_publicacion(nueva)
+    r = rep("r", vieja, ANA, 20)
+    linea.agregar_republicacion(r)
+    elementos = linea.elementos(almacen(vieja, nueva))
+    assert [(e.publicacion, e.mostrada_por) for e in elementos] == [
+        (vieja, ANA),
+        (nueva, BETO),
+        (vieja, BETO),
+    ]
+    # La paginación las trata como elementos distintos.
+    resto = linea.elementos(almacen(vieja, nueva), antes=cursor_de(elementos[0]))
+    assert resto == elementos[1:]
+    linea.quitar_republicacion(vieja.uri, r.uri)
+    elementos = linea.elementos(almacen(vieja, nueva))
+    assert [(e.publicacion, e.mostrada_por) for e in elementos] == [(nueva, BETO), (vieja, BETO)]
+
+
+def test_el_orden_de_las_republicaciones_no_depende_del_de_llegada():
+    original = pub(1)
+    linea = LineaInicio()
+    linea.agregar_republicacion(rep("r2", original, DANI, 2))
+    linea.agregar_republicacion(rep("r1", original, ANA, 1))
+    assert [e.mostrada_por for e in linea.elementos(almacen(original))] == [DANI, ANA]
+
+
+def test_un_motivo_oculto_no_oculta_los_demas():
+    original = pub(1)
+    linea = LineaInicio()
+    linea.agregar_publicacion(original)
+    linea.agregar_republicacion(rep("r", original, ANA, 5))
+    elementos = linea.elementos(almacen(original), mostrar=lambda e: e.mostrada_por != ANA)
+    assert [e.mostrada_por for e in elementos] == [BETO]
 
 
 def test_agregar_dos_veces_es_idempotente():
@@ -86,14 +123,14 @@ def test_agregar_dos_veces_es_idempotente():
     assert len(linea) == 1
 
 
-def test_quitar_republicacion_deja_ver_el_siguiente_motivo():
+def test_quitar_republicacion_conserva_las_demas():
     original = pub(1)
     r1, r2 = rep("r1", original, ANA, 1), rep("r2", original, DANI, 2)
     linea = LineaInicio()
     linea.agregar_republicacion(r1)
     linea.agregar_republicacion(r2)
     linea.quitar_republicacion(original.uri, r1.uri)
-    assert linea.elementos(almacen(original))[0].mostrada_por == DANI
+    assert [e.mostrada_por for e in linea.elementos(almacen(original))] == [DANI]
     linea.quitar_republicacion(original.uri, r2.uri)
     assert original.uri not in linea
 

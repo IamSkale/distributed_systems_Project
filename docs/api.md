@@ -60,6 +60,7 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
     "actor": { "uri": "…", "handle": "@ana@alpha.local", "nombre": "Ana" },
     "publicada": "2026-11-23T21:51:05.895107Z"
   },
+  "republicada_por_mi": true,
   "likes": { "cantidad": 3, "le_gusta": false },
   "editada": null,
   "version": 1,
@@ -69,13 +70,14 @@ uv run python -m bluejay.web --reload   # reinicia al cambiar el código Python
 ```
 
 - `republicacion` es `null` si el elemento es la publicación misma. Si no, mostrar "🔁 Ana republicó" arriba de la publicación.
-- La lista ya viene **ordenada** (más reciente primero) y **sin duplicados**: una publicación aparece una sola vez aunque la hayan republicado varios (D10).
+- La lista ya viene **ordenada** (más reciente primero). En el inicio, una misma `uri` puede salir **varias veces**: la publicación (`republicacion: null`) y una por cada persona seguida que la republicó (D10). Para distinguir elementos, usar `cursor`, no `uri`.
+- `republicada_por_mi` es si `visto_por` ya la republicó: sirve para mostrar "Deshacer" aunque el elemento aparezca por otro motivo.
 - `visibilidad`: `"public"`, `"unlisted"`, `"followers"` (candado) o `"direct"` (sobre). Si `republicable` es `false`, deshabilitar el botón de republicar.
 - `editada`: fecha de la última edición, o `null`. `version` sube con cada edición (D25).
 - `menciones`: handles mencionados al publicar; en una `"direct"` son su audiencia (D27).
 - `cursor`: para pedir la página siguiente con `?antes=<cursor del último elemento>` (D28).
 - Para saber si el usuario actual puede eliminar: `autor.handle == "@<username>@<dominio>"`.
-- `likes.cantidad` es el conteo **de este servidor** (no se federa, D18): dos servidores pueden mostrar números distintos para la misma publicación. `likes.le_gusta` es si `visto_por` ya le dio "me gusta".
+- `likes.cantidad` suma los de todos los servidores (D32). Es consistencia eventual: tras un "me gusta", otro servidor puede tardar un poco en mostrarlo. `likes.le_gusta` es si `visto_por` ya le dio "me gusta".
 
 **Perfil**
 
@@ -142,7 +144,7 @@ El perfil de un usuario **remoto** muestra solo lo que ese servidor conoce: pued
 | POST | `/api/{dominio}/usuarios/{username}/eliminar` | `{"uri"}` | `{"ok": true}` |
 | POST | `/api/{dominio}/usuarios/{username}/republicar` | `{"uri"}` | `{"uri", "actor", "publicada"}` |
 | POST | `/api/{dominio}/usuarios/{username}/deshacer-republicacion` | `{"uri"}` (de la publicación original) | `{"ok": true}` |
-| POST | `/api/{dominio}/usuarios/{username}/me-gusta` | `{"uri"}` | `{"cantidad", "le_gusta"}` (alterna; D18, no se federa) |
+| POST | `/api/{dominio}/usuarios/{username}/me-gusta` | `{"uri"}` | `{"cantidad", "le_gusta"}` (alterna; se federa, D32) |
 
 ### Seguimiento
 
@@ -165,8 +167,9 @@ Seguir a alguien **remoto** siempre empieza en `"pending"`: pasa a `"accepted"` 
 
 `static/api.js` llama a estas rutas y `static/script.js` arma la interfaz:
 
-- **Sesión:** en modo abierto, selector de servidor y usuario; con sesión, pantalla de entrada y registro, y "Salir" cierra la sesión.
+- **Sesión:** en modo abierto, selector de servidor y usuario, y formulario "Nuevo usuario" para crear uno en el servidor elegido; con sesión, pantalla de entrada y registro, y "Salir" cierra la sesión.
 - **Inicio**, **Explorar** (pestañas local y federada) y **perfiles**, todas con "Cargar más" (cursor, D28). Mientras se cargaron páginas de más, la actualización automática se detiene para no perderlas.
 - **Publicaciones:** selector de las cuatro visibilidades, iconos de cada una, "(editada)", y Editar y Eliminar en las propias.
-- **Personas:** "Buscar" por handle abre el perfil con sus publicaciones visibles y los botones Seguir y Bloquear.
+- **Personas:** "Buscar" por handle abre el perfil con sus publicaciones visibles y los botones Seguir y Bloquear. Al seguir, un aviso explica que solo llega lo nuevo.
+- **Seguidores y siguiendo:** los contadores del perfil abren la lista, con acceso a cada perfil. Solo para usuarios de este servidor: de los remotos no se conoce la lista completa.
 - **Configuración:** sesión, bloqueados (con Desbloquear) y, por servidor, pendientes y *dead letters* por destino, encarnación, estado de cada par según el detector y estado de la reconciliación.

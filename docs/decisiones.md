@@ -204,15 +204,22 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 
 ---
 
-## D10. Una republicación repetida se muestra una sola vez
+## D10. En el inicio salen la publicación y cada una de sus republicaciones
 
-**Contexto.** Si dos personas que sigo republican la misma publicación, con *fan-out* al escribir (D8) llegarían dos elementos iguales al inicio.
+**Contexto.** Una misma publicación puede llegar al inicio por varios motivos: sigo a quien la escribió y también a una o más personas que la republican. Con *fan-out* al escribir (D8), cada motivo llega por separado.
 
-**Decisión.** Si la publicación original ya está en la línea de inicio, no se agrega otra vez. Se conserva la primera aparición.
+**Decisión.** La publicación original aparece en su lugar y cada republicación, como otro elemento, en el suyo, con la etiqueta "X republicó". Si varias personas que sigo republican lo mismo, sale una vez por cada una.
 
-**Alternativas.** Mostrar cada republicación: es más fiel a "quién republicó", pero repite contenido.
+**Alternativas.**
+- Conservar solo la primera aparición (la decisión original): una republicación de algo que ya estaba en el inicio no se veía nunca.
+- Mostrar una sola vez la publicación, por su motivo más reciente: la original desaparecía de su lugar.
+- Mostrar solo la republicación más reciente: evita repetir contenido, pero oculta a los demás que republicaron.
 
-**Consecuencias.** La etiqueta "republicado por X" muestra a quien republicó primero según el orden de llegada.
+**Consecuencias.**
+- Se ve a todas las personas que republicaron, ordenadas por la hora de cada republicación, sin depender del orden de llegada.
+- Una publicación muy republicada por quienes sigo ocupa varios lugares del inicio.
+- Si no sigo a quien la escribió, solo salen las republicaciones.
+- Al deshacer una republicación desaparece solo esa; las demás y la original no se mueven.
 
 ---
 
@@ -348,6 +355,8 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 ---
 
 ## D18. "Me gusta": estado local, no se federa
+
+> **Reemplazada por D32:** los "me gusta" ahora se federan. Se conserva como registro de la Entrega 1.
 
 **Contexto.**
 - `plan_entrega_1.md`, sección 1, deja los "me gusta" y los comentarios fuera del alcance de la Entrega 1: no hay modelo, actividad ni endpoint para ellos en el contrato original.
@@ -605,3 +614,27 @@ Cada decisión se justifica con los conceptos de las conferencias del curso:
 **Decisión.** `bluejay.medir --cluster` mide desde **un solo proceso** con un reloj monotónico: marca antes de pedir la acción y cuando **observa** el efecto en el destino. Se informa también el RTT de esa observación. Se recomienda NTP en todos los nodos solo para que el orden de presentación (D9) sea razonable, no para medir.
 
 **Consecuencias.** Los tiempos son una cota superior del retardo real (incluyen una consulta de ida y vuelta), pero no dependen de ningún desfase entre relojes.
+
+---
+
+## D32. "Me gusta" federado: el origen lleva el conteo (reemplaza a D18)
+
+**Contexto.** Con D18, cada servidor contaba solo los "me gusta" de sus usuarios: si a una publicación le daban "me gusta" personas de tres servidores, cada uno mostraba 1 y no 3.
+
+**Decisión.**
+- El servidor de **origen** de la publicación es la fuente de verdad del conteo (D2). Un "me gusta" de otro servidor le llega como `Like`, y quitarlo, como `Undo(Like)`.
+- Cuando el conteo cambia, el origen envía `Update(Likes)` a los servidores que tienen una copia. A cada uno le informa cuántos hay **sin contar a los usuarios de ese servidor**, que ese servidor ya conoce. El total que muestra es la suma de las dos partes.
+- El conteo lleva una **versión** que solo aumenta: uno viejo que llega tarde no pisa a uno nuevo, igual que en la edición (D25).
+- Quien pide una publicación por una republicación (D12) recibe también su conteo.
+- El origen ignora el "me gusta" de quien no puede ver la publicación.
+
+**Alternativas.**
+- *Conteo local (D18):* sin mensajes, pero con un número distinto en cada servidor.
+- *Que cada servidor avise a todos los demás:* un servidor no sabe quién más tiene una copia; solo el origen lo sabe (`_enviada_a`).
+- *Enviar el total completo:* el servidor que acaba de sumar un "me gusta" propio no podría saber si el total recibido ya lo incluye, y lo contaría dos veces o ninguna.
+
+**Consecuencias.**
+- Quien da "me gusta" ve el cambio enseguida, aunque el origen esté caído. Los demás convergen cuando el `Like` llega: usa la misma cola, los mismos reintentos y la misma deduplicación que el resto (D6, D7).
+- Mientras tanto, dos servidores pueden mostrar números distintos: es consistencia eventual.
+- Cada "me gusta" genera hasta una entrega por servidor con copia. En una publicación muy popular convendría agrupar los avisos; no se hace.
+- Los que se dieron antes de este cambio a publicaciones de otro servidor no se envían solos: hay que quitarlos y volver a darlos.

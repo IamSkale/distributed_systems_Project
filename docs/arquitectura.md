@@ -278,6 +278,8 @@ Los servidores solo se comunican mediante **actividades**: diccionarios con la f
 | `Update(Note)` | Edición, con versión (D25) | Autor → servidores que tienen copia |
 | `Update(Person)` | Cambio de perfil | Usuario → servidores de quienes lo siguen o él sigue |
 | `Block` / `Undo(Block)` | Bloquear / desbloquear (D26) | Quien bloquea → servidor del bloqueado |
+| `Like` / `Undo(Like)` | Dar / quitar "me gusta" (D32) | Quien lo da → servidor de origen de la publicación |
+| `Update(Likes)` | Nuevo conteo de "me gusta", con versión (D32) | Origen → servidores que tienen copia |
 
 En la Entrega 2, cada entrega viaja como `inbox(actividad, remitente, seq, firma)`: el número de secuencia hacia ese destino (D23) y la firma Ed25519 de la actividad con su sobre (D24).
 
